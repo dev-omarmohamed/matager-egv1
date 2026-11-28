@@ -49,7 +49,7 @@ export async function POST(req: Request) {
       console.warn("RTDB multi-path PATCH warning:", err);
     }
 
-    // Method B: Dedicated endpoint writes for stores, subscription/<uid>/<subRecordId>, client, shopper
+    // Method B: Dedicated endpoint writes for stores, subscriptions/<uid>/<subRecordId>, client, shopper
     if (!multiPathSuccess) {
       await Promise.allSettled([
         // 1. stores/<uid>
@@ -58,8 +58,8 @@ export async function POST(req: Request) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(storeNode),
         }),
-        // 2. subscription/<uid>/<subRecordId> (monthly records)
-        fetch(`${RTDB_BASE}/subscription/${uid}/${subRecordId}.json${authQuery}`, {
+        // 2. subscriptions/<uid>/<subRecordId> (monthly records)
+        fetch(`${RTDB_BASE}/subscriptions/${uid}/${subRecordId}.json${authQuery}`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(singleSubscriptionRecord),
@@ -79,11 +79,12 @@ export async function POST(req: Request) {
       ]);
     }
 
-    // Clean up any obsolete root /<uid> node if it existed previously
+    // Clean up any obsolete root /<uid> or old singular /subscription/<uid> nodes
     try {
-      await fetch(`${RTDB_BASE}/${uid}.json${authQuery}`, {
-        method: "DELETE",
-      });
+      await Promise.allSettled([
+        fetch(`${RTDB_BASE}/${uid}.json${authQuery}`, { method: "DELETE" }),
+        fetch(`${RTDB_BASE}/subscription/${uid}.json${authQuery}`, { method: "DELETE" }),
+      ]);
     } catch (_) {}
 
     return NextResponse.json({
@@ -94,7 +95,7 @@ export async function POST(req: Request) {
       client: { [uid]: clientNode },
       shopper: shopperNode,
       stores: { [uid]: storeNode },
-      subscription: { [uid]: subscriptionNode },
+      subscriptions: { [uid]: subscriptionNode },
     });
   } catch (err: any) {
     console.error("API /api/rtdb/push-store error:", err);

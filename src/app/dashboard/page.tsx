@@ -106,10 +106,13 @@ function DashboardContent() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     if (urlStoreId || cleanUid) {
-      if (cleanUid) localStorage.setItem("matager_active_user_id", cleanUid);
-      if (urlStoreId) {
-        localStorage.setItem("matager_current_store_id", urlStoreId);
-        localStorage.setItem("matager_active_store_id", urlStoreId);
+      const targetStore = urlStoreId || `store_${cleanUid}`;
+      const targetUser = cleanUid || (urlStoreId ? urlStoreId.replace(/^store_/, "") : "");
+      if (targetUser) localStorage.setItem("matager_active_user_id", targetUser);
+      if (targetStore) {
+        localStorage.setItem("matager_current_store_id", targetStore);
+        localStorage.setItem("matager_active_store_id", targetStore);
+        localStorage.setItem("matager_user_role", "merchant");
       }
       return;
     }

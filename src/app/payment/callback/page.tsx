@@ -4,6 +4,7 @@ import React, { useEffect, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { activateSubscription } from "@/lib/kashier-service";
+import { provisionPaidStoreOwnerAccount } from "@/lib/firestore-service";
 
 function PaymentCallbackContent() {
   const router = useRouter();
@@ -43,8 +44,24 @@ function PaymentCallbackContent() {
       let resolvedStoreId = queryStoreId || "";
       let resolvedOrderId = queryOrderId || "";
       let pendingData: any = null;
+      let pendingOnboarding: any = null;
 
       if (typeof window !== "undefined") {
+        try {
+          const rawOnboarding = localStorage.getItem("matager_pending_onboarding");
+          if (rawOnboarding) {
+            pendingOnboarding = JSON.parse(rawOnboarding);
+            if (!resolvedStoreId && pendingOnboarding.storeId) {
+              resolvedStoreId = pendingOnboarding.storeId;
+            }
+            if (!resolvedOrderId && pendingOnboarding.orderId) {
+              resolvedOrderId = pendingOnboarding.orderId;
+            }
+          }
+        } catch (e) {
+          console.warn("Could not parse pending onboarding from localStorage:", e);
+        }
+
         try {
           const raw = localStorage.getItem("matager_pending_subscription");
           if (raw) {
@@ -64,9 +81,9 @@ function PaymentCallbackContent() {
       setDetails({
         storeId: resolvedStoreId,
         orderId: resolvedOrderId,
-        amount: pendingData?.amount,
-        currency: pendingData?.currency || "EGP",
-        plan: pendingData?.selectedPlan,
+        amount: pendingData?.amount || pendingOnboarding?.tierPrice,
+        currency: pendingData?.currency || pendingOnboarding?.currency || "EGP",
+        plan: pendingData?.selectedPlan || pendingOnboarding?.selectedPlan,
         transactionId: transactionId || pendingData?.sessionId,
       });
 
@@ -100,32 +117,67 @@ function PaymentCallbackContent() {
 
       if (isVerified && (resolvedStoreId || resolvedOrderId)) {
         try {
-          // 4. Update RTDB records: subscriptions/{storeId}, subscriptions_by_order/{orderId}, payments/{orderId}
+          const resolvedTxn = transactionId || `TXN_${Date.now()}`;
+          const nowIso = new Date().toISOString();
+
+          // 4. Provision store into Realtime Database ONLY NOW after payment is verified
+          if (pendingOnboarding) {
+            await provisionPaidStoreOwnerAccount(pendingOnboarding, {
+              transactionId: resolvedTxn,
+              orderId: resolvedOrderId,
+              paidAt: nowIso,
+            }).catch(console.warn);
+          }
+
+          // 5. Update RTDB subscription & payment records
           await activateSubscription(resolvedStoreId, resolvedOrderId, {
-            transactionId: transactionId || `TXN_${Date.now()}`,
+            transactionId: resolvedTxn,
             callbackParams: Object.fromEntries(searchParams.entries()),
+            paidAt: nowIso,
           });
 
-          // Also trigger server-side activation for dual resilience
+          // Also trigger server-side activation for dual resilience (passing staged onboarding)
           await fetch("/api/kashier/activate-subscription", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               storeId: resolvedStoreId,
               orderId: resolvedOrderId,
-              transactionId: transactionId || `TXN_${Date.now()}`,
+              transactionId: resolvedTxn,
+              pendingOnboarding,
               callbackParams: Object.fromEntries(searchParams.entries()),
             }),
           }).catch(console.warn);
 
-          // 5. Update localStorage active merchant store session
+          // 6. Update localStorage active merchant store session
           if (typeof window !== "undefined") {
             if (resolvedStoreId) {
+              const cleanId = resolvedStoreId.replace(/^store_/, "");
               localStorage.setItem("matager_current_store_id", resolvedStoreId);
               localStorage.setItem("matager_active_store_id", resolvedStoreId);
+              localStorage.setItem("matager_active_user_id", cleanId);
               localStorage.setItem("matager_user_role", "merchant");
             }
+            localStorage.removeItem("matager_pending_onboarding");
             localStorage.removeItem("matager_pending_subscription");
+
+            // If loaded inside an iframe, notify parent window immediately
+            if (window.parent && window.parent !== window) {
+              try {
+                window.parent.postMessage(
+                  {
+                    type: "KASHIER_PAYMENT_SUCCESS",
+                    source: "kashier_callback",
+                    storeId: resolvedStoreId,
+                    orderId: resolvedOrderId,
+                    transactionId: resolvedTxn,
+                  },
+                  "*"
+                );
+              } catch (e) {
+                console.warn("Could not postMessage to parent window:", e);
+              }
+            }
           }
 
           if (!isMounted) return;

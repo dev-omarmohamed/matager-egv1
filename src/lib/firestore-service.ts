@@ -149,7 +149,7 @@ export async function pushStoreRecordToRTDB({
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(storeNode),
           }),
-          fetch(`${RTDB_BASE}/subscription/${uid}/${subRecordId}.json${authQuery}`, {
+          fetch(`${RTDB_BASE}/subscriptions/${uid}/${subRecordId}.json${authQuery}`, {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(singleSubscriptionRecord),
@@ -182,7 +182,7 @@ export async function pushStoreRecordToRTDB({
   // Method 3: Firebase RTDB Client SDK
   try {
     await rtdbSet(rtdbRef(rtdb, `stores/${uid}`), storeNode);
-    await rtdbSet(rtdbRef(rtdb, `subscription/${uid}/${subRecordId}`), singleSubscriptionRecord);
+    await rtdbSet(rtdbRef(rtdb, `subscriptions/${uid}/${subRecordId}`), singleSubscriptionRecord);
     await rtdbSet(rtdbRef(rtdb, `client/${uid}`), clientNode);
     await rtdbUpdate(rtdbRef(rtdb, `shopper`), shopperNode);
     await rtdbRemove(rtdbRef(rtdb, `${uid}`)).catch(() => null);
@@ -205,22 +205,27 @@ export async function pushStoreRecordToRTDB({
  * Registers a new Store Owner via Firebase Auth, creates their User record,
  * creates their Store document, and seeds initial store structure.
  */
-export async function setupStoreOwnerAccount(
-  data: OnboardingData
-): Promise<{ user: User; store: Store }> {
+/**
+ * Registers or authenticates a Store Owner via Firebase Auth.
+ * DOES NOT write or push any store records to RTDB or Firestore.
+ */
+export async function prepareStoreOwnerAuth(input: {
+  email: string;
+  password?: string;
+  storeName: string;
+}): Promise<{ uid: string; idToken: string; userEmail: string }> {
   let uid = "";
   let idToken = "";
-  let userEmail = data.email.trim();
-  const password = data.password || "MatagerStore2026!";
+  let userEmail = input.email.trim();
+  const password = input.password || "MatagerStore2026!";
 
   try {
-    // 1. Authenticate with Firebase Auth
     if (userEmail && userEmail.includes("@")) {
       try {
         const userCred = await createUserWithEmailAndPassword(auth, userEmail, password);
         uid = userCred.user.uid;
         idToken = await userCred.user.getIdToken(true).catch(() => "");
-        await updateProfile(userCred.user, { displayName: data.storeName }).catch(() => null);
+        await updateProfile(userCred.user, { displayName: input.storeName }).catch(() => null);
       } catch (authErr: any) {
         if (authErr?.code === "auth/email-already-in-use") {
           try {
@@ -231,7 +236,6 @@ export async function setupStoreOwnerAccount(
             uid = `owner_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
           }
         } else {
-          // If auth domain or network restriction, generate client UID
           const anon = await signInAnonymously(auth).catch(() => null);
           if (anon) {
             uid = anon.user.uid;
@@ -256,7 +260,21 @@ export async function setupStoreOwnerAccount(
     uid = `owner_${Date.now()}`;
   }
 
-  const nowIso = new Date().toISOString();
+  return { uid, idToken, userEmail };
+}
+
+/**
+ * Provisions a paid Store Owner account in Realtime Database and Firestore.
+ * This is invoked ONLY AFTER payment is confirmed via Kashier checkout.
+ */
+export async function provisionPaidStoreOwnerAccount(
+  data: OnboardingData & { uid: string; idToken?: string },
+  paymentDetails?: { transactionId?: string; orderId?: string; paidAt?: string }
+): Promise<{ user: User; store: Store }> {
+  const uid = data.uid;
+  const idToken = data.idToken || "";
+  const userEmail = data.email.trim();
+  const nowIso = paymentDetails?.paidAt || new Date().toISOString();
   const storeId = `store_${uid}`;
   const slug = data.storeName
     .toLowerCase()
@@ -265,7 +283,7 @@ export async function setupStoreOwnerAccount(
 
   const activeCurrency = data.currency || (data.country === "Saudi Arabia" ? "SAR" : data.country === "United Arab Emirates" ? "AED" : "EGP");
 
-  // 2. Create User record
+  // 1. Create User record
   const userRecord: User = {
     id: uid,
     name: data.storeName,
@@ -276,7 +294,7 @@ export async function setupStoreOwnerAccount(
     created_at: nowIso,
   };
 
-  // 3. Create Store record
+  // 2. Create Store record
   const storeRecord: Store = {
     id: storeId,
     owner_id: uid,
@@ -303,7 +321,7 @@ export async function setupStoreOwnerAccount(
     created_at: nowIso,
   };
 
-  // 4. Prepare Store Owner store-config payload
+  // 3. Prepare Store Owner store-config payload with active verified payment metadata
   const storeConfigPayload = {
     store_id: storeId,
     uid: uid,
@@ -333,18 +351,21 @@ export async function setupStoreOwnerAccount(
       status: "Active",
       start_date: nowIso,
       end_date: new Date(Date.now() + 30 * 86400000).toISOString(),
+      order_id: paymentDetails?.orderId || "",
+      transaction_id: paymentDetails?.transactionId || "",
+      paid_at: nowIso,
+      provider: "kashier",
     },
   };
 
-  // 5. PRIMARY PUSH: Push Store Owner structure exclusively under /{uid} in Realtime Database
-  // Creates /{uid}/branches, /{uid}/orders, /{uid}/payments, /{uid}/products, /{uid}/storeconfig
+  // 4. PRIMARY PUSH: Push Store Owner structure into Realtime Database
   await pushStoreRecordToRTDB({
     uid,
     token: idToken,
     storeConfig: storeConfigPayload,
   });
 
-  // 6. Cloud Firestore optional synchronization in isolated block (non-blocking)
+  // 5. Cloud Firestore optional synchronization in isolated block (non-blocking)
   try {
     await setDoc(doc(db, "User", uid), { ...userRecord, timestamp: serverTimestamp() });
     await setDoc(doc(db, "Store", storeId), { ...storeRecord, timestamp: serverTimestamp() });
@@ -382,6 +403,23 @@ export async function setupStoreOwnerAccount(
   }
 
   return { user: userRecord, store: storeRecord };
+}
+
+/**
+ * Legacy wrapper: Registers user and provisions account immediately.
+ */
+export async function setupStoreOwnerAccount(
+  data: OnboardingData
+): Promise<{ user: User; store: Store }> {
+  const authRes = await prepareStoreOwnerAuth({
+    email: data.email,
+    password: data.password,
+    storeName: data.storeName,
+  });
+  return provisionPaidStoreOwnerAccount(
+    { ...data, uid: authRes.uid, idToken: authRes.idToken },
+    { paidAt: new Date().toISOString() }
+  );
 }
 
 /**
