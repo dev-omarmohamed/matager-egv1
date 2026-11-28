@@ -1,497 +1,436 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
-import { useDashboardLanguage } from "@/lib/i18n";
-import { StatusPill } from "@/components/ui/StatusPill";
-import { subscribeToOrders, getActiveStoreId } from "@/lib/firestore-service";
+import React, { useMemo, useState } from "react";
+import { useStoreOwnerData } from "@/lib/useStoreOwnerData";
+import { useDashboardModal } from "@/components/dashboard/DashboardModalContext";
+import { useDash } from "@/lib/useDash";
+import type { CrudFieldConfig } from "./DashboardCrudModal";
+
+type Stage = "Pending" | "Accepted" | "Shipped" | "Delivered" | "Cancelled";
+type Tone = "amber" | "blue" | "purple" | "green" | "red";
+
+const inStage = (status: string, stage: Stage) =>
+  stage === "Delivered" ? status === "Delivered" || status === "Completed" : status === stage;
+
+const PAGE_SIZE = 8;
+
+/* Static tone → class maps (Tailwind can't build these from template strings). */
+const pillToneClasses: Record<Tone, string> = {
+  amber: "text-[var(--color-status-amber)] bg-[var(--color-status-amber-bg)] border-[var(--color-status-amber-border)]",
+  blue: "text-[var(--color-status-blue)] bg-[var(--color-status-blue-bg)] border-[var(--color-status-blue-border)]",
+  purple: "text-[var(--color-status-purple)] bg-[var(--color-status-purple-bg)] border-[var(--color-status-purple-border)]",
+  green: "text-[var(--color-status-green)] bg-[var(--color-status-green-bg)] border-[var(--color-status-green-border)]",
+  red: "text-[var(--color-status-red)] bg-[var(--color-status-red-bg)] border-[var(--color-status-red-border)]",
+};
+
+const statLabelToneClasses: Record<Tone, string> = {
+  amber: "text-[var(--color-status-amber)]",
+  blue: "text-[var(--color-status-blue)]",
+  purple: "text-[var(--color-status-purple)]",
+  green: "text-[var(--color-status-green)]",
+  red: "text-[var(--color-status-red)]",
+};
+
+/* Shared button class strings (inlined from attachment #2). */
+const btnPrimaryClass =
+  "inline-flex items-center justify-center gap-1.5 rounded-lg font-ui font-bold whitespace-nowrap select-none transition-all duration-200 ease-out active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary-light)]/60 px-3.5 py-2 text-xs text-white bg-[var(--color-primary-light)] hover:bg-[var(--color-primary-dark)] hover:-translate-y-[1px] shadow-sm hover:shadow-[0_4px_12px_rgba(0,82,255,0.25)]";
+
+const btnGhostClass =
+  "inline-flex items-center justify-center gap-1.5 rounded-lg font-ui font-bold whitespace-nowrap select-none transition-all duration-200 ease-out active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary-light)]/60 px-3 py-1.5 text-[11px] text-[var(--color-text-primary)] bg-[var(--color-surface-elevated)] border border-[var(--color-border-subtle)] hover:border-[var(--color-border)] hover:-translate-y-[1px]";
+
+const collapseBaseClass =
+  "grid transition-[grid-template-rows,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none";
 
 interface RecentOrdersProps {
   externalFilter?: string;
 }
 
 export const RecentOrders: React.FC<RecentOrdersProps> = ({ externalFilter = "" }) => {
-  const { t } = useDashboardLanguage();
-  const [stuckSearch, setStuckSearch] = useState("");
+  const { t, tr } = useDash();
+  const { orders, addOrder, editOrder, removeOrder } = useStoreOwnerData();
+  const { openCrudModal } = useDashboardModal();
 
-  const sendCartReminder = (name: string, phone: string, total: string) => {
-    const cartLink = "https://yourstore.com/cart";
-    const message = `*Wait, don't leave your items behind!* 🛒\n\n` +
-      `Hi *${name}*, we noticed you left some items in your cart totaling *${total} EGP*.\n\n` +
-      `Items in our shop move fast! Complete your checkout now to secure your order.\n\n` +
-      `🔗 *Check out here:* ${cartLink}\n\n` +
-      `If you have any questions, we're here to help!`;
-    const cleanPhone = phone.replace(/\D/g, "");
-    const whatsappUrl = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`;
-    window.open(whatsappUrl, "_blank");
-  };
+  const [query, setQuery] = useState("");
+  const [stage, setStage] = useState<Stage | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [visible, setVisible] = useState(PAGE_SIZE);
 
-  const initialOrders = [
+  /* ── modal field config ── */
+  const orderFields = (withCancelled: boolean): CrudFieldConfig[] => [
+    { name: "customer", label: tr("Customer Name", "اسم العميل"), required: true, placeholder: "e.g. Omar Mohamed" },
+    { name: "phone", label: tr("Phone Number", "رقم الهاتف"), type: "tel", required: true, placeholder: "+20 100 000 0000" },
+    { name: "email", label: tr("Email", "البريد الإلكتروني"), type: "email", placeholder: "customer@example.com" },
+    { name: "address", label: tr("Shipping Address", "عنوان الشحن"), type: "textarea", placeholder: tr("e.g. 15 El-Tahrir St, Cairo", "مثال: ١٥ شارع التحرير، القاهرة") },
+    { name: "amount", label: tr("Total Amount (EGP)", "إجمالي المبلغ (ج.م)"), type: "number", required: true, placeholder: "500" },
     {
-      id: "#ORD-8822",
-      customer: "John Doe",
-      status: "Pending",
-      variant: "pending" as const,
-      total: "EGP 5,200",
-    },
-    {
-      id: "#ORD-8823",
-      customer: "Jane Smith",
-      status: "Shipped",
-      variant: "info" as const,
-      total: "EGP 1,290",
-    },
-    {
-      id: "#ORD-8824",
-      customer: "Ahmed Kamal",
-      status: "Delivered",
-      variant: "success" as const,
-      total: "EGP 3,450",
+      name: "status",
+      label: tr("Order Status", "حالة الطلب"),
+      type: "select",
+      defaultValue: "Pending",
+      options: [
+        { label: tr("Pending", "قيد الانتظار"), value: "Pending" },
+        { label: tr("Accepted", "مقبول"), value: "Accepted" },
+        { label: tr("Shipped", "تم الشحن"), value: "Shipped" },
+        { label: tr("Delivered", "تم التوصيل"), value: "Delivered" },
+        ...(withCancelled ? [{ label: tr("Cancelled", "ملغي"), value: "Cancelled" }] : []),
+      ],
     },
   ];
 
-  const [orders, setOrders] = useState(initialOrders);
-
-  useEffect(() => {
-    const storeId = getActiveStoreId();
-    const unsub = subscribeToOrders(storeId, (liveOrders) => {
-      if (liveOrders && liveOrders.length > 0) {
-        const mapped = liveOrders.map((t) => ({
-          id: t.id.startsWith("#") ? t.id : `#${t.id.slice(-6).toUpperCase()}`,
-          customer: t.customer_name || "Guest Customer",
-          status: t.status,
-          variant: (t.status === "Completed" ? "success" : t.status === "Pending" ? "pending" : "info") as any,
-          total: `EGP ${Number(t.amount).toLocaleString()}`,
-        }));
-        setOrders([...mapped, ...initialOrders]);
-      }
+  const openCreate = () =>
+    openCrudModal({
+      mode: "create",
+      entity: "order",
+      title: tr("Create New Order", "إنشاء طلب جديد"),
+      fields: orderFields(false),
+      onSubmit: async (d) => {
+        await addOrder({
+          customer: d.customer,
+          phone: d.phone,
+          email: d.email,
+          address: d.address,
+          amount: Number(d.amount) || 0,
+          status: d.status || "Pending",
+          total: `EGP ${Number(d.amount || 0).toLocaleString()}`,
+        });
+      },
     });
 
-    const handleLocalNewOrder = (e: any) => {
-      const t = e.detail;
-      if (t) {
-        setOrders((prev) => [
-          {
-            id: `#${t.id.slice(-6).toUpperCase()}`,
-            customer: t.customer_name || "Guest Customer",
-            status: t.status,
-            variant: "success" as const,
-            total: `EGP ${Number(t.amount).toLocaleString()}`,
-          },
-          ...prev,
-        ]);
-      }
-    };
+  const openEdit = (ord: any) =>
+    openCrudModal({
+      mode: "edit",
+      entity: "order",
+      title: tr(`Edit Order ${ord.id}`, `تعديل الطلب ${ord.id}`),
+      initialData: {
+        customer: ord.customer,
+        phone: ord.phone,
+        email: ord.email,
+        address: ord.address,
+        amount: ord.amount,
+        status: ord.status,
+      },
+      fields: orderFields(true),
+      onSubmit: async (d) => {
+        await editOrder(ord.id, {
+          customer: d.customer,
+          phone: d.phone,
+          email: d.email,
+          address: d.address,
+          amount: Number(d.amount) || ord.amount,
+          status: d.status,
+          total: `EGP ${Number(d.amount || ord.amount).toLocaleString()}`,
+        });
+      },
+    });
 
-    window.addEventListener("matager:new_order", handleLocalNewOrder);
+  const openDelete = (ord: any) =>
+    openCrudModal({
+      mode: "delete",
+      entity: "order",
+      title: tr(`Confirm Deleting Order ${ord.id}`, `تأكيد حذف الطلب ${ord.id}`),
+      initialData: { id: ord.id, name: `${ord.customer} (${ord.total})` },
+      onDelete: async () => {
+        await removeOrder(ord.id);
+        setExpandedId(null);
+      },
+    });
 
-    return () => {
-      unsub();
-      window.removeEventListener("matager:new_order", handleLocalNewOrder);
-    };
-  }, []);
+  const cancelOrder = (ord: any) => editOrder(ord.id, { status: "Cancelled", variant: "danger" as any });
 
-  const stuckCarts = [
-    {
-      id: "sc-1",
-      name: "John Doe",
-      email: "j.doe@example.com",
-      value: "147.50 EGP",
-      items: "02 Items",
-      phone: "201010773587",
-      totalNum: "147.50",
-    },
-    {
-      id: "sc-2",
-      name: "Jane Smith",
-      email: "jane.s@example.com",
-      value: "89.00 EGP",
-      items: "01 Items",
-      phone: "201010773587",
-      totalNum: "89.00",
-    },
+  /* ── derived data ── */
+  const stages: { id: Stage; label: string; tone: Tone }[] = [
+    { id: "Pending", label: t.recentOrders.summary.pending, tone: "amber" },
+    { id: "Accepted", label: t.recentOrders.summary.accepted, tone: "blue" },
+    { id: "Shipped", label: t.recentOrders.summary.shipped, tone: "purple" },
+    { id: "Delivered", label: t.recentOrders.summary.delivered, tone: "green" },
+    { id: "Cancelled", label: t.recentOrders.summary.returned, tone: "red" },
   ];
 
-  const filteredOrders = orders.filter(
-    (ord) =>
-      ord.customer.toLowerCase().includes(externalFilter.toLowerCase()) ||
-      ord.id.toLowerCase().includes(externalFilter.toLowerCase()) ||
-      ord.status.toLowerCase().includes(externalFilter.toLowerCase())
+  const counts = useMemo(
+    () => Object.fromEntries(stages.map((s) => [s.id, orders.filter((o) => inStage(o.status, s.id)).length])) as Record<Stage, number>,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [orders]
   );
 
-  const filteredStuck = stuckCarts.filter(
-    (cart) =>
-      cart.name.toLowerCase().includes(stuckSearch.toLowerCase()) ||
-      cart.email.toLowerCase().includes(stuckSearch.toLowerCase())
-  );
+  const total = orders.length;
+  const fulfillment = total > 0 ? `${Math.round((counts.Delivered / total) * 100)}%` : "0%";
 
+  const filtered = useMemo(() => {
+    const q = (s: string) => s.toLowerCase();
+    const matches = (o: any, needle: string) =>
+      !needle || q(o.customer).includes(q(needle)) || q(o.id).includes(q(needle)) || q(o.status).includes(q(needle));
+    return orders.filter((o) => matches(o, externalFilter) && matches(o, query) && (!stage || inStage(o.status, stage)));
+  }, [orders, externalFilter, query, stage]);
+
+  const shown = filtered.slice(0, visible);
+  const itemPrice = (p: any) => (typeof p === "number" ? `EGP ${p}` : p);
+
+  /* ── render ── */
   return (
-    <div className="glass-panel rounded-[20px] bg-[var(--color-glass-card-bg)] border border-[var(--color-glass-card-border)] shadow-[var(--shadow-glass-card)] overflow-hidden transition-all duration-200 hover:-translate-y-[1px]">
-      {/* Pure-CSS Checkboxes for 3 Stacked Sections */}
-      <input type="checkbox" id="toggle-order-summary" className="peer/summary hidden" aria-hidden="true" />
-      <input type="checkbox" id="toggle-latest-order" className="peer/latest hidden" aria-hidden="true" />
-      <input type="checkbox" id="toggle-stuck-carts" className="peer/stuckcart hidden" aria-hidden="true" />
-
-      {/* Main Header */}
-      <div className="p-4 sm:p-5 border-b border-[var(--color-border-subtle)] flex flex-wrap justify-between items-center gap-3">
-        <h3 className="text-sm sm:text-base font-bold font-heading text-[var(--color-text-primary)]">
-          {t.recentOrders.title}
-        </h3>
-
-        <div className="flex flex-wrap items-center gap-3 sm:gap-4">
-          {/* Toggle 1: Summary */}
-          <label
-            htmlFor="toggle-order-summary"
-            className="text-[11px] font-bold text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] flex items-center gap-1.5 transition-colors group cursor-pointer select-none peer-checked/summary:[&_.summary-chevron]:rotate-180"
-          >
-            <span>{t.recentOrders.showDetails}</span>
-            <i className="bi bi-chevron-down transition-transform duration-300 group-hover:text-[var(--color-text-primary)] summary-chevron text-[10px]" />
-          </label>
-
-          {/* Toggle 2: Latest Order */}
-          <label
-            htmlFor="toggle-latest-order"
-            className="text-[11px] font-bold text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] flex items-center gap-1.5 transition-colors group cursor-pointer select-none peer-checked/latest:[&_.latest-chevron]:rotate-180"
-          >
-            <span>{t.recentOrders.showLatestOrder}</span>
-            <i className="bi bi-chevron-down transition-transform duration-300 group-hover:text-[var(--color-text-primary)] latest-chevron text-[10px]" />
-          </label>
-
-          {/* Toggle 3: Stuck Carts */}
-          <label
-            htmlFor="toggle-stuck-carts"
-            className="text-[11px] font-bold text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] flex items-center gap-1.5 transition-colors group cursor-pointer select-none peer-checked/stuckcart:[&_.cart-chevron]:rotate-180"
-          >
-            <span>{t.recentOrders.showStuckCarts}</span>
-            <i className="bi bi-chevron-down transition-transform duration-300 group-hover:text-[var(--color-text-primary)] cart-chevron text-[10px]" />
-          </label>
-
-          <button
-            type="button"
-            className="text-[11px] font-bold text-[var(--color-primary-light)] hover:underline"
-          >
-            {t.recentOrders.viewAll}
-          </button>
-        </div>
-      </div>
-
-      {/* 1. RECENT ORDERS SUMMARY DRAWER */}
-      <div className="max-h-0 overflow-hidden transition-all duration-500 ease-in-out peer-checked/summary:max-h-[220px] bg-white/[0.01] border-b border-[var(--color-border-subtle)]/30">
-        <div className="p-4 sm:p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border-subtle)] pb-3">
-            <div className="flex items-center gap-3">
-              <div className="flex items-baseline gap-1.5">
-                <span className="font-bold font-heading text-[var(--color-text-primary)] text-lg leading-none">
-                  150
+    <div className="space-y-3 sm:space-y-5 animate-in fade-in duration-200">
+      <section className="glass-panel rounded-[20px] bg-[var(--color-glass-card-bg)] border border-[var(--color-glass-card-border)] shadow-[var(--shadow-glass-card)] transition-all duration-200 ease-out hover:-translate-y-[2px] hover:shadow-[var(--shadow-card-hover)] overflow-hidden">
+        {/* ── Header ── */}
+        <header className="flex items-center gap-2 px-3 py-2.5 sm:px-4 sm:py-3">
+          <div className="flex-1 min-w-0 flex items-center gap-2.5">
+            <span className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl shrink-0 flex items-center justify-center bg-[var(--color-primary-light)]/10 text-[var(--color-primary-light)]">
+              <i className="bi bi-bag-check text-sm sm:text-base" aria-hidden="true" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="flex items-center gap-2 min-w-0">
+                <span className="text-sm sm:text-base font-bold font-heading text-[var(--color-text-primary)] truncate">
+                  {t.recentOrders.title}
                 </span>
-                <span className="text-[10px] text-[var(--color-text-muted)] font-bold uppercase tracking-wider">
-                  {t.recentOrders.summary.active}
+                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full shrink-0 bg-[var(--color-surface-elevated)] border border-[var(--color-border-subtle)] text-[var(--color-text-muted)]">
+                  {total}
                 </span>
-              </div>
-              <div className="w-px h-4 bg-[var(--color-border)]" />
-              <div className="flex items-center gap-1 text-xs">
-                <span className="text-[var(--color-text-muted)]">{t.recentOrders.summary.fulfillment}</span>
-                <span className="text-[var(--color-status-green)] font-bold">98.2%</span>
-              </div>
-              <div className="w-px h-4 bg-[var(--color-border)]" />
-              <div className="flex items-center gap-1 text-xs">
-                <span className="text-[var(--color-text-muted)]">{t.recentOrders.summary.avgTime}</span>
-                <span className="text-[var(--color-status-blue)] font-bold">4.2h</span>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              className="text-[10px] text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] underline decoration-[var(--color-border)] underline-offset-2 transition-colors font-ui"
-            >
-              {t.recentOrders.summary.fullLedger}
+              </span>
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button type="button" onClick={openCreate} aria-label={tr("New Order", "طلب جديد")} className={btnPrimaryClass}>
+              <i className="bi bi-plus-lg" aria-hidden="true" />
+              <span className="hidden sm:inline">{tr("New Order", "طلب جديد")}</span>
             </button>
           </div>
+        </header>
 
-          {/* 5-Column Pipeline */}
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-            {/* Pending */}
-            <div className="flex flex-col p-2.5 bg-[var(--color-status-amber-bg)] rounded-xl border border-[var(--color-status-amber-border)]">
-              <div className="flex justify-between items-center mb-1">
-                <span className="text-[8px] font-black uppercase tracking-wider text-[var(--color-status-amber)]">
-                  {t.recentOrders.summary.pending}
-                </span>
-                <div className="w-1.5 h-1.5 rounded-full bg-[var(--color-status-amber)]" />
-              </div>
-              <span className="text-sm font-bold font-heading text-[var(--color-text-primary)] mb-1">
-                04
-              </span>
-              <div className="w-full bg-white/10 h-1 rounded-full overflow-hidden">
-                <div className="bg-[var(--color-status-amber)] h-full w-[3%]" />
-              </div>
-            </div>
+        {/* ── Body (always open) ── */}
+        <div aria-hidden="false" className={`${collapseBaseClass} grid-rows-[1fr] opacity-100`}>
+          <div className="min-h-0 overflow-hidden">
+            <div className="border-t border-[var(--color-border-subtle)]">
+              <div className="p-3 sm:p-4 space-y-3">
 
-            {/* Accepted */}
-            <div className="flex flex-col p-2.5 bg-[var(--color-status-blue-bg)] rounded-xl border border-[var(--color-status-blue-border)]">
-              <div className="flex justify-between items-center mb-1">
-                <span className="text-[8px] font-black uppercase tracking-wider text-[var(--color-status-blue)]">
-                  {t.recentOrders.summary.accepted}
-                </span>
-                <div className="w-1.5 h-1.5 rounded-full bg-[var(--color-status-blue)]" />
-              </div>
-              <span className="text-sm font-bold font-heading text-[var(--color-text-primary)] mb-1">
-                25
-              </span>
-              <div className="w-full bg-white/10 h-1 rounded-full overflow-hidden">
-                <div className="bg-[var(--color-status-blue)] h-full w-[17%]" />
-              </div>
-            </div>
-
-            {/* Shipped */}
-            <div className="flex flex-col p-2.5 bg-[var(--color-status-purple-bg)] rounded-xl border border-[var(--color-status-purple-border)]">
-              <div className="flex justify-between items-center mb-1">
-                <span className="text-[8px] font-black uppercase tracking-wider text-[var(--color-status-purple)]">
-                  {t.recentOrders.summary.shipped}
-                </span>
-                <div className="w-1.5 h-1.5 rounded-full bg-[var(--color-status-purple)]" />
-              </div>
-              <span className="text-sm font-bold font-heading text-[var(--color-text-primary)] mb-1">
-                65
-              </span>
-              <div className="w-full bg-white/10 h-1 rounded-full overflow-hidden">
-                <div className="bg-[var(--color-status-purple)] h-full w-[43%]" />
-              </div>
-            </div>
-
-            {/* Delivered */}
-            <div className="flex flex-col p-2.5 bg-[var(--color-status-green-bg)] rounded-xl border border-[var(--color-status-green-border)]">
-              <div className="flex justify-between items-center mb-1">
-                <span className="text-[8px] font-black uppercase tracking-wider text-[var(--color-status-green)]">
-                  {t.recentOrders.summary.delivered}
-                </span>
-                <div className="w-1.5 h-1.5 rounded-full bg-[var(--color-status-green)]" />
-              </div>
-              <span className="text-sm font-bold font-heading text-[var(--color-text-primary)] mb-1">
-                56
-              </span>
-              <div className="w-full bg-white/10 h-1 rounded-full overflow-hidden">
-                <div className="bg-[var(--color-status-green)] h-full w-[37%]" />
-              </div>
-            </div>
-
-            {/* Returned */}
-            <div className="flex flex-col p-2.5 bg-[var(--color-status-red-bg)] rounded-xl border border-[var(--color-status-red-border)] col-span-2 sm:col-span-1">
-              <div className="flex justify-between items-center mb-1">
-                <span className="text-[8px] font-black uppercase tracking-wider text-[var(--color-status-red)]">
-                  {t.recentOrders.summary.returned}
-                </span>
-                <div className="w-1.5 h-1.5 rounded-full bg-[var(--color-status-red)]" />
-              </div>
-              <span className="text-sm font-bold font-heading text-[var(--color-text-primary)] mb-1">
-                12
-              </span>
-              <div className="w-full bg-white/10 h-1 rounded-full overflow-hidden">
-                <div className="bg-[var(--color-status-red)] h-full w-[8%]" />
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* 2. LATEST ORDER DETAILS DRAWER */}
-      <div className="max-h-0 overflow-hidden transition-all duration-500 ease-in-out peer-checked/latest:max-h-[320px] bg-white/[0.01] border-b border-[var(--color-border-subtle)]/30">
-        <div className="p-4 sm:p-5 grid grid-cols-1 md:grid-cols-3 gap-6">
-          {/* Col 1: Customer */}
-          <div className="flex flex-col justify-between">
-            <div>
-              <p className="text-[10px] text-[var(--color-text-muted)] uppercase tracking-wider font-subtitle mb-2">
-                {t.recentOrders.latestOrder.customer}
-              </p>
-              <p className="text-sm font-bold font-ui text-[var(--color-text-primary)] mb-0.5">
-                {t.recentOrders.latestOrder.customerName}
-              </p>
-              <p className="text-[10px] text-[var(--color-text-muted)] mb-2">
-                {t.recentOrders.latestOrder.orderId}
-              </p>
-              <p className="text-[11px] text-[var(--color-text-secondary)] mb-1">
-                {t.recentOrders.latestOrder.phone}
-              </p>
-              <p className="text-[11px] text-[var(--color-text-secondary)]">
-                {t.recentOrders.latestOrder.address}
-              </p>
-            </div>
-            <div className="flex gap-2 mt-4">
-              <a
-                href={`tel:${t.recentOrders.latestOrder.phone}`}
-                className="flex-1 py-1.5 text-center border border-[var(--color-border-subtle)] hover:border-[var(--color-text-muted)] rounded text-[10px] font-bold text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors"
-              >
-                {t.recentOrders.latestOrder.call}
-              </a>
-              <button
-                type="button"
-                onClick={() =>
-                  sendCartReminder(
-                    t.recentOrders.latestOrder.customerName,
-                    "201234567890",
-                    "147.50"
-                  )
-                }
-                className="flex-1 py-1.5 border border-[var(--color-border-subtle)] hover:border-[var(--color-status-green)] text-[var(--color-status-green)] rounded text-[10px] font-bold transition-colors"
-              >
-                {t.recentOrders.latestOrder.whatsapp}
-              </button>
-            </div>
-          </div>
-
-          {/* Col 2: Order Summary */}
-          <div className="flex flex-col justify-between md:border-l rtl:md:border-l-0 rtl:md:border-r border-[var(--color-border-subtle)] md:pl-6 rtl:md:pl-0 rtl:md:pr-6">
-            <div>
-              <p className="text-[10px] text-[var(--color-text-muted)] uppercase tracking-wider font-subtitle mb-2">
-                {t.recentOrders.latestOrder.orderSummary}
-              </p>
-              <p className="text-[10px] text-[var(--color-text-muted)] mb-1">
-                {t.recentOrders.latestOrder.totalAmount}
-              </p>
-              <p className="text-xl font-bold font-heading text-[var(--color-status-green)] mb-2">
-                {t.recentOrders.latestOrder.totalValue}
-              </p>
-              <p className="text-[10px] text-[var(--color-text-muted)] font-subtitle">
-                {t.recentOrders.latestOrder.date}
-              </p>
-            </div>
-            <div className="flex gap-2 mt-4">
-              <button
-                type="button"
-                className="flex-1 py-1.5 border border-[var(--color-border-subtle)] hover:border-[var(--color-text-muted)] rounded text-[10px] font-bold text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors"
-              >
-                {t.recentOrders.latestOrder.invoice}
-              </button>
-              <button
-                type="button"
-                className="flex-1 py-1.5 bg-gradient-to-r from-[var(--color-primary-dark)] to-[var(--color-primary-light)] text-white rounded text-[10px] font-bold transition-all shadow-sm"
-              >
-                {t.recentOrders.latestOrder.process}
-              </button>
-            </div>
-          </div>
-
-          {/* Col 3: Manifest */}
-          <div className="flex flex-col md:border-l rtl:md:border-l-0 rtl:md:border-r border-[var(--color-border-subtle)] md:pl-6 rtl:md:pl-0 rtl:md:pr-6">
-            <p className="text-[10px] text-[var(--color-text-muted)] uppercase tracking-wider font-subtitle mb-2">
-              {t.recentOrders.latestOrder.manifestTitle}
-            </p>
-            <div className="space-y-2 overflow-y-auto pr-1 max-h-[140px] custom-scrollbar">
-              {t.recentOrders.latestOrder.items.map((item, idx) => (
-                <div
-                  key={idx}
-                  className="flex justify-between items-center text-[11px] border-b border-[var(--color-border-subtle)] pb-1.5 last:border-b-0"
-                >
-                  <div>
-                    <p className="text-[var(--color-text-primary)] font-medium">{item.name}</p>
-                    <p className="text-[9px] text-[var(--color-text-muted)]">{item.meta}</p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-[var(--color-text-primary)]">{item.qty}</p>
-                    <p className="text-[9px] text-[var(--color-text-muted)]">{item.price}</p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* 3. STUCK CARTS TABLE DRAWER */}
-      <div className="max-h-0 overflow-hidden transition-all duration-500 ease-in-out peer-checked/stuckcart:max-h-[350px] bg-white/[0.01] border-b border-[var(--color-border-subtle)]/30">
-        <div className="p-4 sm:p-5 space-y-3">
-          <div className="relative w-full max-w-xs">
-            <i className="bi bi-search absolute left-3 rtl:left-auto rtl:right-3 top-1/2 -translate-y-1/2 text-xs text-[var(--color-text-muted)]" />
-            <input
-              type="text"
-              value={stuckSearch}
-              onChange={(e) => setStuckSearch(e.target.value)}
-              placeholder={t.recentOrders.stuckCarts.searchPlaceholder}
-              className="w-full bg-[var(--input-bg-gradient)] border border-[var(--input-border-color)] rounded-lg py-1.5 pl-8 pr-3 rtl:pl-3 rtl:pr-8 text-xs text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] focus:outline-none focus:border-[var(--color-primary-light)] font-ui"
-            />
-          </div>
-
-          <div className="overflow-x-auto max-h-[160px] overflow-y-auto pr-1 custom-scrollbar">
-            <table className="w-full text-left rtl:text-right border-collapse text-[10px]">
-              <thead>
-                <tr className="text-[var(--color-text-muted)] uppercase tracking-wider border-b border-[var(--color-border-subtle)]">
-                  <th className="pb-2 font-medium">{t.recentOrders.stuckCarts.thCustomer}</th>
-                  <th className="pb-2 font-medium">{t.recentOrders.stuckCarts.thValue}</th>
-                  <th className="pb-2 font-medium">{t.recentOrders.stuckCarts.thStatus}</th>
-                  <th className="pb-2 font-medium text-right rtl:text-left">
-                    {t.recentOrders.stuckCarts.thActions}
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--color-border-subtle)]">
-                {filteredStuck.map((cart) => (
-                  <tr key={cart.id} className="hover:bg-white/[0.02]">
-                    <td className="py-2.5">
-                      <p className="font-bold text-[var(--color-text-primary)]">{cart.name}</p>
-                      <p className="text-[9px] text-[var(--color-text-muted)]">{cart.email}</p>
-                    </td>
-                    <td className="py-2.5">
-                      <p className="font-bold text-[var(--color-text-primary)]">{cart.value}</p>
-                      <p className="text-[9px] text-[var(--color-status-orange)]">{cart.items}</p>
-                    </td>
-                    <td className="py-2.5">
-                      <StatusPill variant="orange">{t.recentOrders.stuckCarts.statusBadge}</StatusPill>
-                    </td>
-                    <td className="py-2.5 text-right rtl:text-left space-x-1 rtl:space-x-reverse">
+                {/* ── Pipeline ── */}
+                <div className="flex sm:grid sm:grid-cols-5 overflow-scroll rounded-[8px] border border-[var(--color-glass-card-border)]">
+                  {stages.map((s) => {
+                    const active = stage === s.id;
+                    return (
                       <button
+                        key={s.id}
                         type="button"
-                        onClick={() => sendCartReminder(cart.name, cart.phone, cart.totalNum)}
-                        className="px-2.5 py-1 bg-white/5 border border-[var(--color-border-subtle)] hover:border-[var(--color-status-green)] hover:text-[var(--color-status-green)] rounded text-[9px] font-bold text-[var(--color-text-secondary)] transition-colors"
+                        aria-pressed={active}
+                        onClick={() => {
+                          setStage((cur) => (cur === s.id ? null : s.id));
+                          setVisible(PAGE_SIZE);
+                        }}
+                        className={`block min-w-[88px] sm:min-w-0 text-start px-2.5 py-2 snap-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary-light)]/60 active:scale-[0.98] ${active
+                          ? "bg-[var(--color-primary-light)]/5 "
+                          : "bg-[var(--color-surface-elevated)]"
+                          }`}
                       >
-                        {t.recentOrders.stuckCarts.remindBtn}
+                        <span className="flex items-center justify-between gap-1">
+                          <span className={`text-[10px] font-bold uppercase tracking-wide truncate font-subtitle ${statLabelToneClasses[s.tone]}`}>
+                            {s.label}
+                          </span>
+                        </span>
+                        <span className="mt-1 flex items-center gap-1.5 text-base sm:text-lg font-bold font-heading leading-none text-[var(--color-text-primary)]">
+                          <span className="truncate">{counts[s.id]}</span>
+                        </span>
                       </button>
-                      <a
-                        href={`tel:${cart.phone}`}
-                        className="px-2.5 py-1 bg-white/5 border border-[var(--color-border-subtle)] hover:border-[var(--color-text-muted)] rounded text-[9px] font-bold text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors inline-block"
-                      >
-                        {t.recentOrders.stuckCarts.callBtn}
-                      </a>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                    );
+                  })}
+                </div>
+
+
+
+                {/* ── Search + active filter ── */}
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1 sm:max-w-sm">
+                    <i className="bi bi-search absolute start-3 top-1/2 -translate-y-1/2 text-xs text-[var(--color-text-muted)] pointer-events-none" aria-hidden="true" />
+                    <input
+                      type="text"
+                      inputMode="search"
+                      value={query}
+                      onChange={(e) => {
+                        setQuery(e.target.value);
+                        setVisible(PAGE_SIZE);
+                      }}
+                      placeholder={tr("Search by order ID, customer or status…", "ابحث برقم الطلب أو العميل أو الحالة…")}
+                      aria-label={tr("Search by order ID, customer or status…", "ابحث برقم الطلب أو العميل أو الحالة…")}
+                      className="w-full rounded-[8px] bg-[var(--color-surface-elevated)] border border-[var(--color-border)] px-3.5 py-2.5 text-[16px] sm:text-xs text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] font-ui transition-all focus:outline-none focus:border-[var(--color-primary-light)] focus:ring-2 focus:ring-[var(--color-primary-light)]/20 disabled:opacity-60 ps-8"
+                    />
+                  </div>
+                  {stage && (
+                    <button type="button" onClick={() => setStage(null)} className={`${btnGhostClass} shrink-0`}>
+                      {stages.find((s) => s.id === stage)?.label}
+                      <i className="bi bi-x-lg text-[9px]" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+
+                {/* ── Orders table ── */}
+                <div className="rounded-[8px] border border-[var(--color-border-subtle)] overflow-hidden">
+                  <div className="hidden sm:grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[88px_minmax(0,1fr)_120px_100px_96px_16px] gap-x-3 px-4 py-2 bg-[var(--color-surface-elevated)] text-[10px] font-bold uppercase tracking-wider text-[var(--color-text-muted)] font-subtitle">
+                    <span>{t.recentOrders.originalTable.thOrderId}</span>
+                    <span>{t.recentOrders.originalTable.thCustomer}</span>
+                    <span>{tr("Date", "التاريخ")}</span>
+                    <span>{t.recentOrders.originalTable.thStatus}</span>
+                    <span className="text-end">{t.recentOrders.originalTable.thTotal}</span>
+                    <span />
+                  </div>
+
+                  {shown.length === 0 ? (
+                    <div className="p-6 flex flex-col items-center justify-center text-center gap-2">
+                      <i className="bi bi-bag text-2xl text-[var(--color-text-muted)]" aria-hidden="true" />
+                      <p className="text-sm font-bold text-[var(--color-text-primary)]">{tr("No orders yet", "لا توجد طلبات بعد")}</p>
+                      <p className="text-xs text-[var(--color-text-muted)]">
+                        {tr("Orders placed by customers appear here in real time.", "الطلبات الجديدة ستظهر هنا فور إتمام الشراء.")}
+                      </p>
+                      {total === 0 && (
+                        <button type="button" onClick={openCreate} className={btnPrimaryClass}>
+                          <i className="bi bi-plus-circle" aria-hidden="true" />
+                          {tr("Create Test Order", "إنشاء طلب تجريبي")}
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <ul className="divide-y border-[var(--color-border-subtle)]">
+                      {shown.map((ord) => {
+                        const open = expandedId === ord.id;
+                        const variant = (ord.variant || "amber") as Tone;
+                        const pillClass = pillToneClasses[variant] ?? pillToneClasses.amber;
+                        return (
+                          <li key={ord.id} className={open ? "bg-[var(--color-surface-elevated)]/50" : ""}>
+                            <button
+                              type="button"
+                              onClick={() => setExpandedId(open ? null : ord.id)}
+                              aria-expanded={open}
+                              className="w-full grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[88px_minmax(0,1fr)_120px_100px_96px_16px] items-center gap-x-3 gap-y-1 px-3 sm:px-4 py-2.5 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary-light)]/60"
+                            >
+                              <span className="min-w-0 sm:contents">
+                                <span dir="ltr" className="block sm:inline text-[10px] sm:text-xs font-mono text-[var(--color-text-muted)] text-start truncate">
+                                  {ord.id}
+                                </span>
+                                <span className="block text-xs font-bold text-[var(--color-text-primary)] truncate">{ord.customer}</span>
+                              </span>
+                              <span className="flex flex-col-reverse items-end gap-1 sm:contents">
+                                <span className="hidden sm:block text-[11px] text-[var(--color-text-muted)]">
+                                  {ord.created_at ? new Date(ord.created_at).toLocaleDateString() : "—"}
+                                </span>
+                                <span>
+                                  <span className={`inline-flex items-center text-[8px] font-black uppercase tracking-wider px-2 py-0.5 rounded border leading-normal select-none ${pillClass}`}>
+                                    {ord.status}
+                                  </span>
+                                </span>
+                                <span className="text-xs font-bold text-[var(--color-text-primary)] sm:text-end">{ord.total}</span>
+                              </span>
+                              <i
+                                className={`hidden sm:block bi bi-chevron-down text-[10px] text-[var(--color-text-muted)] transition-transform duration-300 ${open ? "rotate-180" : ""}`}
+                                aria-hidden="true"
+                              />
+                            </button>
+
+                            {/* ── Collapse ── */}
+                            <div
+                              aria-hidden={!open}
+                              inert={!open}
+                              className={`${collapseBaseClass} ${open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}
+                            >
+                              <div className="min-h-0 overflow-hidden">
+                                <div className="px-3 sm:px-4 pb-3 pt-1 grid gap-4 md:grid-cols-3 border-t border-[var(--color-border-subtle)]">
+                                  {/* Customer */}
+                                  <div className="pt-3 space-y-1">
+                                    <h5 className="text-[10px] font-bold uppercase tracking-wider text-[var(--color-text-muted)] font-subtitle">
+                                      {tr("Customer Details", "بيانات العميل")}
+                                    </h5>
+                                    <p className="text-sm font-bold text-[var(--color-text-primary)]">{ord.customer}</p>
+                                    {ord.email && (
+                                      <p dir="ltr" className="text-xs text-[var(--color-text-secondary)] text-start break-all">
+                                        {ord.email}
+                                      </p>
+                                    )}
+                                    {ord.phone && (
+                                      <p dir="ltr" className="text-xs text-[var(--color-text-secondary)] text-start">
+                                        {ord.phone}
+                                      </p>
+                                    )}
+                                    {ord.address && <p className="text-xs text-[var(--color-text-secondary)]">{ord.address}</p>}
+                                    {ord.phone && (
+                                      <a href={`tel:${ord.phone}`} className={`${btnGhostClass} mt-2`}>
+                                        <i className="bi bi-telephone" aria-hidden="true" />
+                                        {tr("Call", "اتصال")}
+                                      </a>
+                                    )}
+                                  </div>
+
+                                  {/* Manifest */}
+                                  <div className="pt-3 md:border-s border-[var(--color-border-subtle)] md:ps-4">
+                                    <h5 className="text-[10px] font-bold uppercase tracking-wider text-[var(--color-text-muted)] font-subtitle mb-2">
+                                      {tr("Order Manifest", "تفاصيل المنتجات")}
+                                    </h5>
+                                    <ul className="space-y-1.5 max-h-36 overflow-y-auto custom-scrollbar">
+                                      {ord.items?.map((item: any, i: number) => (
+                                        <li
+                                          key={i}
+                                          className="flex justify-between gap-2 text-xs pb-1.5 border-b border-[var(--color-border-subtle)] last:border-0"
+                                        >
+                                          <span className="min-w-0">
+                                            <span className="block font-medium text-[var(--color-text-primary)] truncate">{item.name}</span>
+                                            <span className="text-[10px] text-[var(--color-text-muted)]">× {item.qty}</span>
+                                          </span>
+                                          <span className="font-bold text-[var(--color-text-primary)] shrink-0">{itemPrice(item.price)}</span>
+                                        </li>
+                                      ))}
+                                    </ul>
+                                    <div className="mt-2 pt-2 border-t border-[var(--color-border-subtle)] flex justify-between items-center">
+                                      <span className="text-xs font-bold text-[var(--color-text-muted)]">{tr("Total", "الإجمالي")}</span>
+                                      <span className="text-sm font-black text-[var(--color-status-green)]">{ord.total}</span>
+                                    </div>
+                                  </div>
+
+                                  {/* Actions */}
+                                  <div className="pt-1 md:pt-3 md:border-s border-[var(--color-border-subtle)] md:ps-4">
+                                    <h5 className="text-[10px] font-bold uppercase tracking-wider text-[var(--color-text-muted)] font-subtitle mb-2">
+                                      {tr("Order Actions", "إجراءات الطلب")}
+                                    </h5>
+                                    <div className="grid grid-cols-3 md:grid-cols-1 gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() => openEdit(ord)}
+                                        className={`${btnGhostClass} !text-[var(--color-status-blue)]`}
+                                      >
+                                        <i className="bi bi-pencil" aria-hidden="true" />
+                                        {tr("Edit", "تعديل")}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => cancelOrder(ord)}
+                                        disabled={ord.status === "Cancelled" || ord.status === "Delivered"}
+                                        className={`${btnGhostClass} !text-[var(--color-status-amber)]`}
+                                      >
+                                        <i className="bi bi-x-circle" aria-hidden="true" />
+                                        {tr("Cancel", "إلغاء")}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => openDelete(ord)}
+                                        className={`${btnGhostClass} !text-[var(--color-status-red)]`}
+                                      >
+                                        <i className="bi bi-trash3" aria-hidden="true" />
+                                        {tr("Delete", "حذف")}
+                                      </button>
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+
+                {filtered.length > visible && (
+                  <button type="button" onClick={() => setVisible((v) => v + PAGE_SIZE)} className={`${btnGhostClass} w-full`}>
+                    {tr(`Show more (${filtered.length - visible})`, `عرض المزيد (${filtered.length - visible})`)}
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
         </div>
-      </div>
-
-      {/* ORIGINAL 3-ROW ORDERS TABLE */}
-      <div className="overflow-x-auto">
-        <table className="w-full text-left rtl:text-right border-collapse">
-          <thead>
-            <tr className="text-[10px] text-[var(--color-text-muted)] uppercase tracking-wider border-b border-[var(--color-border-subtle)]">
-              <th className="p-4 font-medium">{t.recentOrders.originalTable.thOrderId}</th>
-              <th className="p-4 font-medium">{t.recentOrders.originalTable.thCustomer}</th>
-              <th className="p-4 font-medium">{t.recentOrders.originalTable.thStatus}</th>
-              <th className="p-4 font-medium">{t.recentOrders.originalTable.thTotal}</th>
-            </tr>
-          </thead>
-          <tbody className="text-xs font-ui divide-y divide-[var(--color-border-subtle)]">
-            {filteredOrders.map((ord) => (
-              <tr
-                key={ord.id}
-                className="hover:bg-white/[0.02] transition-colors order-row"
-              >
-                <td className="p-4 text-[var(--color-text-secondary)] order-id">
-                  {ord.id}
-                </td>
-                <td className="p-4 text-[var(--color-text-primary)] font-bold customer-name">
-                  {ord.customer}
-                </td>
-                <td className="p-4">
-                  <StatusPill variant={ord.variant}>{ord.status}</StatusPill>
-                </td>
-                <td className="p-4 text-[var(--color-text-primary)] font-bold">
-                  {ord.total}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      </section>
     </div>
   );
 };

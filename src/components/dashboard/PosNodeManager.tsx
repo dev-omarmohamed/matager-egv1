@@ -1,456 +1,199 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
-import {
-  Store,
-  Plus,
-  ArrowUpRight,
-  ShieldCheck,
-  CreditCard,
-  Banknote,
-  QrCode,
-  Lock,
-  Eye,
-  EyeOff,
-  CheckCircle2,
-  X,
-  ExternalLink,
-  Laptop,
-  Users,
-} from "lucide-react";
 import { APP_ROUTES } from "@/config/routes";
-import {
-  getStorePosNodes,
-  createStorePosNode,
-  type PosNodeInfo,
-} from "@/lib/firestore-service";
+import { useStoreOwnerData } from "@/lib/useStoreOwnerData";
+import { useDashboardModal } from "@/components/dashboard/DashboardModalContext";
+import { useDash } from "@/lib/useDash";
+import { Panel } from "./ui/Panel";
+import { Stat } from "./ui/Stat";
+import { EmptyState } from "./ui/EmptyState";
+import { TONES } from "./ui/tones";
+import { btnPrimary, btnGhost, btnIcon, btnIconDanger, divider, eyebrow } from "./ui/styles";
+
+const MAX_POS_NODES = 6;
 
 export const PosNodeManager: React.FC = () => {
-  const [nodes, setNodes] = useState<PosNodeInfo[]>([]);
-  const [showPinMap, setShowPinMap] = useState<Record<string, boolean>>({});
-  const [showAddModal, setShowAddModal] = useState(false);
+  const { tr } = useDash();
+  const { posNodes, totalPosRevenue, totalPosOrders, totalRevenue, addPosNode, removePosNode } = useStoreOwnerData();
+  const { openCrudModal } = useDashboardModal();
+  const [revealed, setRevealed] = useState<Record<string, boolean>>({});
 
-  // Form state for new node
-  const [newName, setNewName] = useState("");
-  const [newBranch, setNewBranch] = useState("Cairo Heliopolis Flagship");
-  const [newStaff, setNewStaff] = useState("");
-  const [newPin, setNewPin] = useState("1234");
-  const [newStatus, setNewStatus] = useState<"Active" | "Offline" | "Break">("Active");
+  const active = posNodes.filter((n) => n.status === "Active").length;
+  const maxed = posNodes.length >= MAX_POS_NODES;
+  const gmv = totalPosRevenue + totalRevenue;
+  const share = (n: number) => (gmv > 0 ? `${Math.round((n / gmv) * 100)}%` : "0%");
 
-  // Load and subscribe to POS updates
-  useEffect(() => {
-    const refreshNodes = () => {
-      setNodes(getStorePosNodes());
-    };
-    refreshNodes();
-
-    const handlePosSale = (e: any) => {
-      const sale = e.detail;
-      setNodes((prev) =>
-        prev.map((node) => {
-          if (node.id === sale.terminal_id) {
-            return {
-              ...node,
-              todaySales: node.todaySales + (sale.amount || 0),
-              todayOrders: node.todayOrders + 1,
-              lastActive: "Just now",
-            };
-          }
-          return node;
-        })
-      );
-    };
-
-    const handleNodesUpdated = () => {
-      refreshNodes();
-    };
-
-    window.addEventListener("matager:pos_sale", handlePosSale);
-    window.addEventListener("matager:pos_nodes_updated", handleNodesUpdated);
-
-    return () => {
-      window.removeEventListener("matager:pos_sale", handlePosSale);
-      window.removeEventListener("matager:pos_nodes_updated", handleNodesUpdated);
-    };
-  }, []);
-
-  // Aggregated POS Metrics
-  const totalPosRevenue = nodes.reduce((acc, n) => acc + n.todaySales, 0);
-  const totalPosOrders = nodes.reduce((acc, n) => acc + n.todayOrders, 0);
-  const activeNodesCount = nodes.filter((n) => n.status === "Active").length;
-
-  const togglePinVisibility = (id: string) => {
-    setShowPinMap((prev) => ({ ...prev, [id]: !prev[id] }));
+  const openAdd = () => {
+    if (maxed) return;
+    openCrudModal({
+      mode: "create",
+      entity: "pos_node",
+      title: tr("Provision New POS Node", "تهيئة نقطة بيع POS جديدة"),
+      fields: [
+        { name: "name", label: tr("Terminal Name", "اسم نقطة البيع"), required: true, placeholder: "e.g. Register 1 - Main Floor" },
+        { name: "branch", label: tr("Branch Location", "الفرع"), required: true, placeholder: "e.g. Cairo Flagship" },
+        { name: "staffName", label: tr("Assigned Staff", "الموظف المسؤول"), required: true, placeholder: "e.g. Ahmed Ali" },
+        { name: "pin", label: tr("Quick PIN", "رمز الدخول السريع (PIN)"), defaultValue: "1234", placeholder: "1234" },
+        {
+          name: "status",
+          label: tr("Status", "الحالة"),
+          type: "select",
+          defaultValue: "Active",
+          options: [
+            { label: tr("Active", "نشط"), value: "Active" },
+            { label: tr("Offline", "غير متصل"), value: "Offline" },
+            { label: tr("Break", "استراحة"), value: "Break" },
+          ],
+        },
+      ],
+      onSubmit: async (d) => {
+        await addPosNode({ name: d.name, branch: d.branch, staffName: d.staffName, pin: d.pin || "1234", status: d.status || "Active" });
+      },
+    });
   };
 
-  const handleCreateNode = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newName.trim() || !newStaff.trim()) return;
-
-    createStorePosNode({
-      name: newName.trim(),
-      branch: newBranch,
-      staffName: newStaff.trim(),
-      pin: newPin || "1234",
-      status: newStatus,
+  const openDelete = (node: any) =>
+    openCrudModal({
+      mode: "delete",
+      entity: "pos_node",
+      title: tr(`Confirm Deleting POS Node ${node.name}`, `تأكيد حذف نقطة البيع ${node.name}`),
+      initialData: { id: node.id, name: `${node.name} (${node.branch})` },
+      onDelete: async () => {
+        await removePosNode(node.id);
+      },
     });
 
-    setNewName("");
-    setNewStaff("");
-    setShowAddModal(false);
-  };
-
   return (
-    <section className="carbon-card p-6 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] space-y-6">
-      {/* ─── Header & Primary POS Action Buttons ─── */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <div className="flex items-center gap-2 mb-1.5">
-            <span className="text-[10px] font-black uppercase tracking-widest px-2 py-0.5 rounded bg-blue-500/15 text-blue-400 border border-blue-500/30 flex items-center gap-1">
-              <Laptop className="w-3 h-3" /> POS Terminal Nodes
-            </span>
-            <span className="text-[10px] text-[var(--color-text-muted)] font-ui">
-              {activeNodesCount} Active · {nodes.length} Configured Terminals
-            </span>
-          </div>
-          <h3 className="text-lg font-bold text-white tracking-tight">
-            Staff POS Cashier Terminals & Revenue Split
-          </h3>
-          <p className="text-xs text-[var(--color-text-secondary)]">
-            Manage physical in-store cashier registers, assigned staff members, PIN credentials, and simulated live sales.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2.5 flex-wrap">
-          <button
-            onClick={() => setShowAddModal(true)}
-            className="px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-white transition-all flex items-center gap-1.5"
-          >
-            <Plus className="w-3.5 h-3.5 text-blue-400" />
-            <span>Add POS Node</span>
-          </button>
-
-          <Link
-            href={APP_ROUTES.cashier}
-            target="_blank"
-            className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#0479E8] to-[#0083FE] hover:brightness-110 active:scale-95 text-white text-xs font-bold shadow-md shadow-blue-500/25 transition-all flex items-center gap-2"
-          >
-            <Store className="w-3.5 h-3.5" />
-            <span>Launch Cashier POS</span>
-            <ExternalLink className="w-3 h-3 opacity-70" />
+    <Panel
+      title={tr("POS Cashier Terminals", "نقاط بيع الكاشير")}
+      subtitle={tr(
+        `${active} active · ${posNodes.length} / ${MAX_POS_NODES} configured`,
+        `${active} نشط · ${posNodes.length} / ${MAX_POS_NODES} مهيأة`
+      )}
+      icon="bi-pc-display"
+      toggleLabel={tr("Details", "التفاصيل")}
+      actions={
+        <>
+          <Link href={APP_ROUTES.cashier} target="_blank" className={btnGhost} aria-label={tr("Open POS Terminal", "فتح شاشة الكاشير")}>
+            <i className="bi bi-box-arrow-up-right" aria-hidden="true" />
+            <span className="hidden md:inline">{tr("Open POS", "فتح الكاشير")}</span>
           </Link>
-        </div>
-      </div>
-
-      {/* ─── Revenue Split: POS In-Store vs Online Storefront ─── */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {/* Total In-Store POS Revenue */}
-        <div className="p-4 rounded-xl bg-white/[0.02] border border-white/5">
-          <div className="flex justify-between items-start">
-            <span className="text-[10px] font-bold text-[var(--color-text-muted)] uppercase tracking-wider">
-              POS In-Store Sales (Today)
-            </span>
-            <Banknote className="w-4 h-4 text-emerald-400" />
-          </div>
-          <div className="flex items-baseline gap-2 mt-2">
-            <span className="text-2xl font-black text-white">
-              {totalPosRevenue.toLocaleString()}
-            </span>
-            <span className="text-xs text-white/50">EGP</span>
-            <span className="text-[10px] font-bold text-emerald-400 flex items-center ml-auto">
-              <ArrowUpRight className="w-3 h-3" /> {totalPosOrders} orders
-            </span>
-          </div>
-          <div className="mt-3 text-[10px] text-white/40 flex justify-between">
-            <span>Avg Ticket: {totalPosOrders > 0 ? Math.round(totalPosRevenue / totalPosOrders) : 0} EGP</span>
-            <span className="text-emerald-400 font-bold">42% of Daily GMV</span>
-          </div>
-        </div>
-
-        {/* Online Storefront Revenue */}
-        <div className="p-4 rounded-xl bg-white/[0.02] border border-white/5">
-          <div className="flex justify-between items-start">
-            <span className="text-[10px] font-bold text-[var(--color-text-muted)] uppercase tracking-wider">
-              Online FastCart Sales (Today)
-            </span>
-            <CreditCard className="w-4 h-4 text-blue-400" />
-          </div>
-          <div className="flex items-baseline gap-2 mt-2">
-            <span className="text-2xl font-black text-white">
-              46,850
-            </span>
-            <span className="text-xs text-white/50">EGP</span>
-            <span className="text-[10px] font-bold text-blue-400 flex items-center ml-auto">
-              <ArrowUpRight className="w-3 h-3" /> 38 orders
-            </span>
-          </div>
-          <div className="mt-3 text-[10px] text-white/40 flex justify-between">
-            <span>Online Conv: 3.8%</span>
-            <span className="text-blue-400 font-bold">58% of Daily GMV</span>
+          <button type="button" onClick={openAdd} disabled={maxed} className={btnPrimary} aria-label={tr("Add POS Node", "إضافة نقطة POS")}>
+            <i className="bi bi-plus-lg" aria-hidden="true" />
+            <span className="hidden sm:inline">{maxed ? tr("Max reached", "الحد الأقصى") : tr("Add POS Node", "إضافة نقطة POS")}</span>
+          </button>
+        </>
+      }
+    >
+      <div className="p-3 sm:p-4 space-y-3">
+        {/* Revenue split */}
+        <div className="grid grid-cols-2 lg:grid-cols-3 gap-2">
+          <Stat
+            tone="green"
+            icon="bi-cash-coin"
+            label={tr("In-store sales", "مبيعات الفرع")}
+            value={`${totalPosRevenue.toLocaleString()} EGP`}
+            hint={`${totalPosOrders} ${tr("orders", "طلب")} · ${tr("Avg", "متوسط")} ${totalPosOrders > 0 ? Math.round(totalPosRevenue / totalPosOrders) : 0} · ${share(totalPosRevenue)}`}
+          />
+          <Stat
+            tone="blue"
+            icon="bi-credit-card"
+            label={tr("Online sales", "مبيعات المتجر")}
+            value={`${totalRevenue.toLocaleString()} EGP`}
+            hint={`0 ${tr("orders", "طلب")} · ${share(totalRevenue)}`}
+          />
+          <div className={`col-span-2 lg:col-span-1 rounded-xl border px-2.5 py-2 ${TONES.purple.box}`}>
+            <p className={`text-[10px] font-bold uppercase tracking-wide font-subtitle ${TONES.purple.text}`}>
+              <i className="bi bi-qr-code me-1" aria-hidden="true" />
+              {tr("In-store tender mix", "طرق الدفع في الفرع")}
+            </p>
+            {[
+              [tr("Cash register", "نقدي"), TONES.green.bg],
+              [tr("Mada / Meeza / QR", "مدى / ميزة / QR"), TONES.blue.bg],
+            ].map(([label, bar]) => (
+              <div key={label} className="mt-1.5">
+                <div className="flex justify-between text-[10px] text-[var(--color-text-secondary)]">
+                  <span>{label}</span>
+                  <b className="text-[var(--color-text-primary)]">0%</b>
+                </div>
+                <div className="h-1.5 rounded-full bg-[var(--color-surface-elevated)] overflow-hidden">
+                  <div className={`h-full w-0 ${bar}`} />
+                </div>
+              </div>
+            ))}
           </div>
         </div>
 
-        {/* POS Payment Methods Distribution */}
-        <div className="p-4 rounded-xl bg-white/[0.02] border border-white/5 flex flex-col justify-between">
-          <div className="flex justify-between items-start mb-2">
-            <span className="text-[10px] font-bold text-[var(--color-text-muted)] uppercase tracking-wider">
-              In-Store Tender Mix
-            </span>
-            <QrCode className="w-4 h-4 text-purple-400" />
-          </div>
-          <div className="space-y-1.5 text-[10px]">
-            <div>
-              <div className="flex justify-between text-white/60 mb-0.5">
-                <span>Cash Register</span>
-                <span className="font-bold text-white">52%</span>
-              </div>
-              <div className="w-full h-1 bg-white/10 rounded-full overflow-hidden">
-                <div className="h-full bg-emerald-500 w-[52%]" />
-              </div>
-            </div>
-            <div>
-              <div className="flex justify-between text-white/60 mb-0.5">
-                <span>Mada / Meeza / QR</span>
-                <span className="font-bold text-white">34%</span>
-              </div>
-              <div className="w-full h-1 bg-white/10 rounded-full overflow-hidden">
-                <div className="h-full bg-blue-500 w-[34%]" />
-              </div>
-            </div>
-            <div>
-              <div className="flex justify-between text-white/60 mb-0.5">
-                <span>Visa / MasterCard</span>
-                <span className="font-bold text-white">14%</span>
-              </div>
-              <div className="w-full h-1 bg-white/10 rounded-full overflow-hidden">
-                <div className="h-full bg-purple-500 w-[14%]" />
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* ─── POS Cashier Nodes Roster Table ─── */}
-      <div className="overflow-x-auto border border-white/5 rounded-xl">
-        <table className="w-full text-left text-xs border-collapse">
-          <thead>
-            <tr className="border-b border-white/5 bg-white/[0.01] text-[10px] font-bold text-white/40 uppercase tracking-wider">
-              <th className="p-3.5">Terminal Node</th>
-              <th className="p-3.5">Branch Location</th>
-              <th className="p-3.5">Assigned Staff</th>
-              <th className="p-3.5">Quick PIN</th>
-              <th className="p-3.5">Shift Status</th>
-              <th className="p-3.5">Today Sales</th>
-              <th className="p-3.5 text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-white/5">
-            {nodes.map((node) => {
-              const isPinVisible = showPinMap[node.id];
-              return (
-                <tr
-                  key={node.id}
-                  className="hover:bg-white/[0.02] transition-colors group"
-                >
-                  <td className="p-3.5">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center text-blue-400 shrink-0 font-bold text-[10px]">
-                        {node.id.replace("TERM-", "#")}
-                      </div>
-                      <div>
-                        <p className="font-bold text-white leading-tight">{node.name}</p>
-                        <p className="text-[10px] text-white/40 mt-0.5">{node.id}</p>
+        {/* Nodes */}
+        <div className={`rounded-xl border ${divider} overflow-hidden`}>
+          {posNodes.length === 0 ? (
+            <EmptyState
+              icon="bi-pc-display"
+              title={tr("No POS nodes configured yet", "لا توجد نقاط بيع مهيأة بعد")}
+              action={
+                <button type="button" onClick={openAdd} className={btnPrimary}>
+                  {tr("Add POS Node Now", "إضافة نقطة بيع الآن")}
+                </button>
+              }
+            />
+          ) : (
+            <ul className={`divide-y ${divider}`}>
+              {posNodes.map((node) => {
+                const on = node.status === "Active";
+                const show = revealed[node.id];
+                return (
+                  <li key={node.id} className="px-3 sm:px-4 py-2.5 grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_auto_auto_auto_auto] items-center gap-x-3 gap-y-1.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="w-8 h-8 rounded-lg shrink-0 flex items-center justify-center bg-[var(--color-surface-elevated)] border border-[var(--color-border-subtle)] text-[var(--color-primary-light)]">
+                        <i className="bi bi-pc-display" aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[var(--color-text-primary)] truncate">{node.name}</p>
+                        <p dir="ltr" className="text-[10px] text-[var(--color-text-muted)] truncate text-start">{node.device_serial}</p>
                       </div>
                     </div>
-                  </td>
 
-                  <td className="p-3.5 text-white/70">{node.branch}</td>
+                    <p className="hidden sm:block text-[11px] text-[var(--color-text-secondary)] truncate">
+                      {node.branch} · <b className="text-[var(--color-text-primary)]">{node.staffName}</b>
+                    </p>
 
-                  <td className="p-3.5">
-                    <div className="flex items-center gap-2">
-                      <div className="w-5 h-5 rounded-full bg-gradient-to-tr from-purple-500 to-indigo-500 text-[9px] font-black text-white flex items-center justify-center">
-                        {node.staffName.slice(0, 2).toUpperCase()}
-                      </div>
-                      <span className="font-medium text-white">{node.staffName}</span>
-                    </div>
-                  </td>
+                    <span className={`justify-self-end inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold border ${on ? `${TONES.green.box} ${TONES.green.text}` : `${TONES.neutral.box} ${TONES.neutral.text}`}`}>
+                      <span className={`w-1.5 h-1.5 rounded-full ${on ? `${TONES.green.bg} animate-pulse` : TONES.neutral.bg}`} />
+                      {node.status}
+                    </span>
 
-                  <td className="p-3.5">
-                    <div className="flex items-center gap-1.5 text-[11px] text-white/70">
-                      <span>{isPinVisible ? node.pin : "••••"}</span>
+                    <span className="hidden sm:block text-xs font-bold text-[var(--color-text-primary)]">
+                      {node.todaySales.toLocaleString()} <span className="text-[10px] font-normal text-[var(--color-text-muted)]">EGP</span>
+                    </span>
+
+                    {/* Second line on phones */}
+                    <div className="flex items-center gap-2 sm:contents col-span-2 sm:col-auto">
+                      <p className="sm:hidden flex-1 min-w-0 text-[10px] text-[var(--color-text-muted)] truncate">
+                        {node.branch} · {node.staffName} · {node.todaySales.toLocaleString()} EGP
+                      </p>
                       <button
-                        onClick={() => togglePinVisibility(node.id)}
-                        className="text-white/30 hover:text-white transition-colors"
-                        title={isPinVisible ? "Hide PIN" : "Show PIN"}
+                        type="button"
+                        onClick={() => setRevealed((p) => ({ ...p, [node.id]: !p[node.id] }))}
+                        className={`${btnIcon} !w-auto px-2 gap-1 font-mono`}
+                        aria-label={tr("Toggle PIN", "إظهار الرمز")}
+                        aria-pressed={!!show}
                       >
-                        {isPinVisible ? (
-                          <EyeOff className="w-3 h-3" />
-                        ) : (
-                          <Eye className="w-3 h-3" />
-                        )}
+                        <i className={`bi ${show ? "bi-eye-slash" : "bi-eye"}`} aria-hidden="true" />
+                        <span dir="ltr" className="text-[11px]">{show ? node.pin : "••••"}</span>
+                      </button>
+                      <button type="button" onClick={() => openDelete(node)} className={btnIconDanger} aria-label={tr("Delete", "حذف")}>
+                        <i className="bi bi-trash3" aria-hidden="true" />
                       </button>
                     </div>
-                  </td>
-
-                  <td className="p-3.5">
-                    <span
-                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                        node.status === "Active"
-                          ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
-                          : node.status === "Break"
-                          ? "bg-amber-500/15 text-amber-400 border border-amber-500/30"
-                          : "bg-white/5 text-white/40 border border-white/10"
-                      }`}
-                    >
-                      <span
-                        className={`w-1.5 h-1.5 rounded-full ${
-                          node.status === "Active"
-                            ? "bg-emerald-400 animate-pulse"
-                            : node.status === "Break"
-                            ? "bg-amber-400"
-                            : "bg-white/40"
-                        }`}
-                      />
-                      <span>{node.status}</span>
-                    </span>
-                  </td>
-
-                  <td className="p-3.5">
-                    <p className="font-bold text-white">
-                      {node.todaySales.toLocaleString()} EGP
-                    </p>
-                    <p className="text-[10px] text-white/40">{node.todayOrders} receipts</p>
-                  </td>
-
-                  <td className="p-3.5 text-right">
-                    <Link
-                      href={APP_ROUTES.cashier}
-                      target="_blank"
-                      className="px-2.5 py-1 rounded-md bg-white/5 hover:bg-white/10 border border-white/10 text-white/80 hover:text-white text-[11px] font-bold transition-colors inline-flex items-center gap-1"
-                    >
-                      <span>Open</span>
-                      <ArrowUpRight className="w-3 h-3 text-blue-400" />
-                    </Link>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-
-      {/* ─── MODAL: PROVISION NEW POS NODE ─── */}
-      {showAddModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in">
-          <div className="w-full max-w-md bg-[#0a0a0a] border border-white/15 rounded-2xl p-6 space-y-4 shadow-2xl">
-            <div className="flex justify-between items-center border-b border-white/10 pb-3">
-              <div>
-                <h4 className="text-base font-bold text-white flex items-center gap-2">
-                  <Laptop className="w-4 h-4 text-blue-400" />
-                  <span>Provision New POS Node</span>
-                </h4>
-                <p className="text-xs text-white/50 mt-0.5">
-                  Creates an in-store cashier terminal tied to your store inventory.
-                </p>
-              </div>
-              <button
-                onClick={() => setShowAddModal(false)}
-                className="text-white/40 hover:text-white"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateNode} className="space-y-3.5 text-xs">
-              <div>
-                <label className="text-white/60 block mb-1">Terminal Register Name</label>
-                <input
-                  type="text"
-                  required
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  placeholder="e.g. Counter 3 / Mobile Tablet 01"
-                  className="w-full bg-white/5 border border-white/10 rounded-xl p-2.5 text-white focus:outline-none focus:border-blue-500"
-                />
-              </div>
-
-              <div>
-                <label className="text-white/60 block mb-1">Branch / Store Location</label>
-                <select
-                  value={newBranch}
-                  onChange={(e) => setNewBranch(e.target.value)}
-                  className="w-full bg-white/5 border border-white/10 rounded-xl p-2.5 text-white focus:outline-none focus:border-blue-500 cursor-pointer"
-                >
-                  <option value="Cairo Heliopolis Flagship" className="bg-neutral-900">
-                    Cairo Heliopolis Flagship
-                  </option>
-                  <option value="New Cairo Branch" className="bg-neutral-900">
-                    New Cairo 5th Settlement
-                  </option>
-                  <option value="Alexandria Depot" className="bg-neutral-900">
-                    Alexandria Depot & Showroom
-                  </option>
-                </select>
-              </div>
-
-              <div>
-                <label className="text-white/60 block mb-1">Assigned Cashier / Staff Name</label>
-                <input
-                  type="text"
-                  required
-                  value={newStaff}
-                  onChange={(e) => setNewStaff(e.target.value)}
-                  placeholder="e.g. Mahmoud Ezzat"
-                  className="w-full bg-white/5 border border-white/10 rounded-xl p-2.5 text-white focus:outline-none focus:border-blue-500"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-white/60 block mb-1">4-Digit Login PIN</label>
-                  <input
-                    type="password"
-                    maxLength={6}
-                    value={newPin}
-                    onChange={(e) => setNewPin(e.target.value)}
-                    placeholder="1234"
-                    className="w-full bg-white/5 border border-white/10 rounded-xl p-2.5 text-white focus:outline-none focus:border-blue-500"
-                  />
-                </div>
-                <div>
-                  <label className="text-white/60 block mb-1">Initial Status</label>
-                  <select
-                    value={newStatus}
-                    onChange={(e) => setNewStatus(e.target.value as any)}
-                    className="w-full bg-white/5 border border-white/10 rounded-xl p-2.5 text-white focus:outline-none focus:border-blue-500 cursor-pointer"
-                  >
-                    <option value="Active" className="bg-neutral-900">Active</option>
-                    <option value="Offline" className="bg-neutral-900">Offline</option>
-                    <option value="Break" className="bg-neutral-900">On Break</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-3 border-t border-white/10">
-                <button
-                  type="button"
-                  onClick={() => setShowAddModal(false)}
-                  className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-white/70 font-bold"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 rounded-xl bg-gradient-to-r from-[#0479E8] to-[#0083FE] text-white font-bold shadow-md shadow-blue-500/20"
-                >
-                  Save & Activate Node
-                </button>
-              </div>
-            </form>
-          </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </div>
-      )}
-    </section>
+      </div>
+    </Panel>
   );
 };
