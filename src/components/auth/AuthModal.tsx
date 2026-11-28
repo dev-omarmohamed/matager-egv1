@@ -512,6 +512,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   };
 
   const resetAllFlows = () => {
+    setMode(initialMode);
     setSignupStep(1);
     setIsSignupSuccess(false);
     setSignupSuccessData(null);
@@ -554,11 +555,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   };
 
   useEffect(() => {
-    setMode(initialMode);
-    setSelectedRole(initialRole === "wholesaler" ? "wholesaler" : "merchant");
-    setScreen("auth");
-    resetAllFlows();
-  }, [initialMode, initialRole]);
+    if (isOpen) {
+      setMode(initialMode);
+      setSelectedRole(initialRole === "wholesaler" ? "wholesaler" : "merchant");
+      setScreen("auth");
+      resetAllFlows();
+    }
+  }, [isOpen, initialMode, initialRole]);
 
   useEffect(() => {
     if (isOpen) {
@@ -612,14 +615,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       case 1:
         return modalPricingMode === "pos_only" ? posOnlyPosCount >= 1 : !!expectedVolume && tierPrice > 0;
       case 2:
-        return storeName.trim().length > 0 && legalName.trim().length > 0;
+        return storeName.trim().length > 0;
       case 3:
         return category.trim().length > 0;
       case 4:
-        return country.trim().length > 0 && city.trim().length > 0 && address.trim().length > 0;
+        return country.trim().length > 0 && city.trim().length > 0;
       case 5: {
         const cleanPhoneDigits = phone.replace(/\D/g, "");
-        return email.includes("@") && email.includes(".") && cleanPhoneDigits.length === 11 && signupPassword.length > 10;
+        return (
+          email.includes("@") &&
+          email.includes(".") &&
+          cleanPhoneDigits.length >= 8 &&
+          signupPassword.length >= 6
+        );
       }
       case 6:
         return true;
@@ -640,7 +648,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       }
 
       const finalAddress =
-        locationUrl && !address.includes("google.com/maps") ? `${address.trim()} (${locationUrl})` : address.trim();
+        address.trim()
+          ? locationUrl && !address.includes("google.com/maps")
+            ? `${address.trim()} (${locationUrl})`
+            : address.trim()
+          : `${city}, ${country}`;
 
       const finalSalesChannel: "hybrid" | "online" | "pos" =
         modalPricingMode === "pos_only"
@@ -657,8 +669,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         expectedVolume,
         tierPrice,
         currency: activeCountryObj.currency,
-        storeName,
-        legalName,
+        storeName: storeName.trim(),
+        legalName: legalName.trim() || storeName.trim(),
         category,
         country,
         city,
@@ -1639,11 +1651,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
                           <div>
                             <label className="block text-[11px] font-medium text-[var(--color-text-secondary)] mb-1">
-                              {isAr ? "الاسم القانوني للشركة" : "Legal name"}
+                              {isAr ? "الاسم القانوني للشركة (اختياري)" : "Legal name (Optional)"}
                             </label>
                             <input
                               type="text"
-                              required
                               value={legalName}
                               onChange={(e) => setLegalName(e.target.value)}
                               placeholder={isAr ? "شركة الأناقة للتجارة ذ.م.م" : "Legal company name"}

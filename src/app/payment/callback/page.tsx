@@ -121,8 +121,10 @@ function PaymentCallbackContent() {
           // 5. Update localStorage active merchant store session
           if (typeof window !== "undefined") {
             if (resolvedStoreId) {
+              const cleanId = resolvedStoreId.replace(/^store_/, "");
               localStorage.setItem("matager_current_store_id", resolvedStoreId);
               localStorage.setItem("matager_active_store_id", resolvedStoreId);
+              localStorage.setItem("matager_active_user_id", cleanId);
               localStorage.setItem("matager_user_role", "merchant");
             }
             localStorage.removeItem("matager_pending_subscription");
