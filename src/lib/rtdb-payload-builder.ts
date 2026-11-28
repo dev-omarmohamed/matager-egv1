@@ -3,7 +3,7 @@
  *
  * Constructs the canonical Firebase Realtime Database schema for Store Owners:
  * - stores/<uid>: Complete store node (branches, orders, payments, products, subscription, storeconfig)
- * - subscription/<uid>: Isolated subscription node with plan details and pricing
+ * - subscriptions/<uid>: Isolated subscription node with plan details and pricing
  * - client/<uid>: Isolated store owner identity and KYC details
  * - shopper: Global customer shopping directory initialized node
  * - <uid>: Root fallback node for backward-compatibility
@@ -40,6 +40,18 @@ export interface BuildRTDBPayloadInput {
   };
   selected_plan?: string;
   plan?: string;
+  payment_record?: {
+    id?: string;
+    orderId?: string;
+    amount?: number | string;
+    currency?: string;
+    status?: string;
+    paymentStatus?: string;
+    transactionId?: string;
+    paidAt?: string;
+    plan?: string;
+    callbackParams?: Record<string, any>;
+  };
 }
 
 export interface RTDBStoreOwnerOutput {
@@ -229,10 +241,28 @@ export function buildStoreOwnerRTDBPayload(
       _initialized: true,
       total: 0,
     },
-    payments: {
-      _initialized: true,
-      total: 0,
-    },
+    payments: rawInput.payment_record
+      ? {
+          _initialized: true,
+          total: 1,
+          [rawInput.payment_record.id || rawInput.payment_record.orderId || "payment_1"]: {
+            id: rawInput.payment_record.id || rawInput.payment_record.orderId || "payment_1",
+            orderId: rawInput.payment_record.orderId || rawInput.payment_record.id || "payment_1",
+            amount: Number(rawInput.payment_record.amount) || tierPrice,
+            currency: rawInput.payment_record.currency || currency,
+            status: rawInput.payment_record.status || "completed",
+            paymentStatus: rawInput.payment_record.paymentStatus || "SUCCESS",
+            transactionId: rawInput.payment_record.transactionId || "",
+            paidAt: rawInput.payment_record.paidAt || nowIso,
+            updatedAt: rawInput.payment_record.paidAt || nowIso,
+            plan: rawInput.payment_record.plan || plan,
+            callbackParams: rawInput.payment_record.callbackParams || {},
+          },
+        }
+      : {
+          _initialized: true,
+          total: 0,
+        },
     products: {
       _initialized: true,
       total: 0,
@@ -268,11 +298,11 @@ export function buildStoreOwnerRTDBPayload(
     _initialized: true,
   };
 
-  // Multi-path dictionary for atomic RTDB PATCH update (stores/<uid>, subscription/<uid>/<subRecordId>, client/<uid>, shopper)
-  // Root /<uid> is explicitly excluded so store data only lives in stores/<uid>
+  // Multi-path dictionary for atomic RTDB PATCH update (stores/<uid>, subscriptions/<uid>/<subRecordId>, client/<uid>, shopper)
+  // Root /<uid>, /payments, /pending_registrations, /subscriptions_by_order are explicitly excluded
   const multiPathPayload: Record<string, any> = {
     [`stores/${uid}`]: storeNode,
-    [`subscription/${uid}/${subRecordId}`]: singleSubscriptionRecord,
+    [`subscriptions/${uid}/${subRecordId}`]: singleSubscriptionRecord,
     [`client/${uid}`]: clientNode,
     [`shopper/_initialized`]: true,
   };

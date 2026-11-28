@@ -94,7 +94,7 @@ export async function POST(req: Request) {
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify(storeNode),
             }),
-            fetch(`${RTDB_BASE}/subscription/${uid}/${subRecordId}.json${authQuery}`, {
+            fetch(`${RTDB_BASE}/subscriptions/${uid}/${subRecordId}.json${authQuery}`, {
               method: "PUT",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify(singleSubscriptionRecord),
@@ -111,18 +111,48 @@ export async function POST(req: Request) {
             }),
           ]);
         }
+
+        // Add subscription payment data directly to stores/[hisuid]/payments.json
+        if (orderId) {
+          const paymentRecord = {
+            id: orderId,
+            orderId,
+            amount: onboardingData.tierPrice || 570,
+            currency: onboardingData.currency || "EGP",
+            status: "completed",
+            paymentStatus: "SUCCESS",
+            transactionId: resolvedTxn,
+            paidAt,
+            updatedAt: paidAt,
+            plan: onboardingData.selectedPlan || onboardingData.planId || "pro",
+            callbackParams: callbackParams || {},
+            created_at: paidAt,
+          };
+
+          await fetch(`${RTDB_BASE}/stores/${uid}/payments/${encodeURIComponent(orderId)}.json${authQuery}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(paymentRecord),
+          });
+          await fetch(`${RTDB_BASE}/stores/${uid}/payments.json${authQuery}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ _initialized: true, total: 1 }),
+          });
+        }
       } catch (pushErr) {
         console.warn("RTDB store provisioning push warning:", pushErr);
       }
 
-      // Cleanup pending registration staging node
-      if (orderId) {
-        try {
-          await fetch(`${RTDB_BASE}/pending_registrations/${encodeURIComponent(orderId)}.json`, {
-            method: "DELETE",
-          });
-        } catch (_) {}
-      }
+      // Cleanup obsolete root nodes [payments], [pending_registrations], [subscriptions_by_order], [subscription]
+      try {
+        await Promise.allSettled([
+          fetch(`${RTDB_BASE}/pending_registrations.json`, { method: "DELETE" }),
+          fetch(`${RTDB_BASE}/payments.json`, { method: "DELETE" }),
+          fetch(`${RTDB_BASE}/subscriptions_by_order.json`, { method: "DELETE" }),
+          fetch(`${RTDB_BASE}/subscription.json`, { method: "DELETE" }),
+        ]);
+      } catch (_) {}
     }
 
     // 3. Mark subscription and payment tracking as active
@@ -130,6 +160,10 @@ export async function POST(req: Request) {
       transactionId: resolvedTxn,
       callbackParams: callbackParams || {},
       paidAt,
+      amount: onboardingData?.tierPrice,
+      currency: onboardingData?.currency,
+      planId: onboardingData?.selectedPlan || onboardingData?.planId,
+      volumeTier: onboardingData?.expectedVolume,
     });
 
     return NextResponse.json({

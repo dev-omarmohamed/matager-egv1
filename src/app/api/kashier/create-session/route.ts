@@ -37,24 +37,6 @@ export async function POST(req: Request) {
       );
     }
 
-    // Stage pending onboarding data under isolated non-active staging node: pending_registrations/{orderId}
-    // NOTE: Does NOT write to stores/, client/, shopper/, or subscription/! Provisioning occurs ONLY upon verified payment.
-    const RTDB_BASE =
-      process.env.NEXT_PUBLIC_FIREBASE_DATABASE_URL ||
-      "https://matager-egv01-default-rtdb.europe-west1.firebasedatabase.app";
-
-    if (pendingOnboarding && orderId) {
-      try {
-        await fetch(`${RTDB_BASE}/pending_registrations/${encodeURIComponent(orderId)}.json`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(pendingOnboarding),
-        });
-      } catch (stageErr) {
-        console.warn("Could not stage pending registration in RTDB:", stageErr);
-      }
-    }
-
     let formattedAmount: string;
     try {
       formattedAmount = formatKashierAmount(amount);

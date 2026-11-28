@@ -302,47 +302,55 @@ export function useStoreOwnerData(customUid?: string) {
     // Subscription snapshot handler for live Kashier updates
     const handleSubscriptionSnapshot = (snapVal: any) => {
       if (!snapVal || typeof snapVal !== "object") return;
+      // Unpack dictionary if subscriptions are nested as subscriptions/<uid>/<subRecordId>
+      const target: any =
+        !snapVal.status && !snapVal.plan_id && !snapVal.price
+          ? Object.values(snapVal).pop() || snapVal
+          : snapVal;
+      if (!target || typeof target !== "object") return;
+
       setState((prev) => ({
         ...prev,
         subscription: {
           plan_id:
-            snapVal.planId ||
-            snapVal.plan_id ||
-            snapVal.selectedPlan ||
+            target.planId ||
+            target.plan_id ||
+            target.selectedPlan ||
             prev.subscription.plan_id ||
             "starter",
-          status: snapVal.status || prev.subscription.status || "Active",
+          status: target.status || target.payment_status || prev.subscription.status || "Active",
           price:
-            Number(snapVal.amount) ||
-            Number(snapVal.price) ||
+            Number(target.amount) ||
+            Number(target.price) ||
             prev.subscription.price ||
             0,
-          currency: snapVal.currency || prev.subscription.currency || "EGP",
+          currency: target.currency || prev.subscription.currency || "EGP",
           end_date:
-            snapVal.endDate ||
-            snapVal.end_date ||
+            target.endDate ||
+            target.end_date ||
             prev.subscription.end_date ||
             "",
           volume_tier:
-            snapVal.volume_tier ||
-            snapVal.planId ||
+            target.volume_tier ||
+            target.planId ||
             prev.subscription.volume_tier ||
             "",
           order_id:
-            snapVal.orderId ||
-            snapVal.order_id ||
+            target.orderId ||
+            target.order_id ||
+            target.id ||
             prev.subscription.order_id ||
             "",
           billing_cycle:
-            snapVal.billingCycle ||
-            snapVal.billing_cycle ||
+            target.billingCycle ||
+            target.billing_cycle ||
             prev.subscription.billing_cycle ||
             "monthly",
           provider:
-            snapVal.provider || prev.subscription.provider || "kashier",
+            target.provider || prev.subscription.provider || "kashier",
           paid_at:
-            snapVal.paidAt ||
-            snapVal.paid_at ||
+            target.paidAt ||
+            target.paid_at ||
             prev.subscription.paid_at ||
             "",
         },

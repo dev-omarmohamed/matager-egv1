@@ -114,9 +114,8 @@ export function formatKashierAmount(rawAmount: number | string): string {
 
 /**
  * Persists pending subscription & payment records across RTDB paths:
- * - subscriptions/{storeId}
- * - subscriptions_by_order/{orderId}
- * - payments/{orderId}
+ * Root nodes [payments], [pending_registrations], [subscriptions_by_order] are omitted.
+ * Only stages under subscriptions/<uid>/<subRecordId>.
  */
 export async function savePendingSubscriptionAndPayment(
   data: Omit<SubscriptionRecord, "status" | "createdAt" | "updatedAt"> & {
@@ -151,11 +150,11 @@ export async function savePendingSubscriptionAndPayment(
 
   if (db) {
     try {
-      await Promise.allSettled([
-        set(ref(db, `subscriptions/${data.storeId}`), subRecord),
-        set(ref(db, `subscriptions_by_order/${data.orderId}`), subRecord),
-        set(ref(db, `payments/${data.orderId}`), paymentRecord),
-      ]);
+      const uid = (data.ownerId || data.storeId.replace(/^store_/, "")).trim();
+      const subRecordId = data.orderId || "sub_1";
+      if (uid) {
+        await set(ref(db, `subscriptions/${uid}/${subRecordId}`), subRecord);
+      }
     } catch (err) {
       console.warn("RTDB write warning for pending subscription:", err);
     }
@@ -165,7 +164,12 @@ export async function savePendingSubscriptionAndPayment(
 }
 
 /**
- * Marks subscription and payment records as active/completed in RTDB upon successful checkout.
+ * Marks subscription and payment records as active in RTDB upon successful checkout.
+ * Pushes to:
+ * - subscriptions/<uid>/<subRecordId> (user-centric subscription history)
+ * - stores/<uid>/payments/<orderId> (store payments ledger)
+ * - stores/<uid>/subscription (store active subscription status)
+ * Strictly avoids root [payments], [pending_registrations], [subscriptions_by_order].
  */
 export async function activateSubscription(
   storeId: string,
@@ -174,35 +178,73 @@ export async function activateSubscription(
     transactionId?: string;
     callbackParams?: Record<string, any>;
     paidAt?: string;
+    amount?: number | string;
+    currency?: string;
+    planId?: string;
+    volumeTier?: string;
   } = {}
 ): Promise<{ success: boolean; activatedAt: string }> {
   const db = getRtdbInstance();
   const now = paymentDetails.paidAt || new Date().toISOString();
+  const uid = storeId ? storeId.replace(/^store_/, "") : "";
+  const subRecordId = orderId || "sub_1";
 
-  const subUpdates: Partial<SubscriptionRecord> = {
-    status: "active",
-    paidAt: now,
-    updatedAt: now,
-    transactionId: paymentDetails.transactionId || "",
-  };
+  if (db && uid) {
+    const subUpdates: Record<string, any> = {
+      id: subRecordId,
+      cycle_number: 1,
+      status: "Active",
+      payment_status: "Paid",
+      paid_at: now,
+      paidAt: now,
+      updatedAt: now,
+      transactionId: paymentDetails.transactionId || "",
+      order_id: orderId,
+      store_id: storeId.startsWith("store_") ? storeId : `store_${uid}`,
+      uid,
+      price: Number(paymentDetails.amount) || 570,
+      currency: paymentDetails.currency || "EGP",
+      plan_id: paymentDetails.planId || "pro",
+      volume_tier: paymentDetails.volumeTier || "50-100 products",
+      start_date: now,
+      end_date: new Date(Date.now() + 30 * 86400000).toISOString(),
+      created_at: now,
+    };
 
-  const paymentUpdates: Partial<PaymentRecord> = {
-    status: "completed",
-    paidAt: now,
-    updatedAt: now,
-    transactionId: paymentDetails.transactionId || "",
-    callbackParams: paymentDetails.callbackParams || {},
-  };
+    const paymentData: Record<string, any> = {
+      id: orderId || `pay_${Date.now()}`,
+      orderId: orderId || `pay_${Date.now()}`,
+      amount: Number(paymentDetails.amount) || 570,
+      currency: paymentDetails.currency || "EGP",
+      status: "completed",
+      paymentStatus: "SUCCESS",
+      transactionId: paymentDetails.transactionId || "",
+      paidAt: now,
+      updatedAt: now,
+      callbackParams: paymentDetails.callbackParams || {},
+      created_at: now,
+      plan: paymentDetails.planId || "pro",
+    };
 
-  if (db) {
-    const promises: Promise<any>[] = [];
-    if (storeId) {
-      promises.push(update(ref(db, `subscriptions/${storeId}`), subUpdates));
-    }
-    if (orderId) {
-      promises.push(update(ref(db, `subscriptions_by_order/${orderId}`), subUpdates));
-      promises.push(update(ref(db, `payments/${orderId}`), paymentUpdates));
-    }
+    const promises: Promise<any>[] = [
+      // 1. Add to his record in subscriptions/<uid>/<subRecordId>
+      set(ref(db, `subscriptions/${uid}/${subRecordId}`), subUpdates),
+
+      // 2. Add subscription payment data to stores/<uid>/payments/<orderId>.json
+      set(ref(db, `stores/${uid}/payments/${orderId || paymentData.id}`), paymentData),
+      update(ref(db, `stores/${uid}/payments`), { _initialized: true, total: 1 }),
+
+      // 3. Update active subscription node under stores/<uid>/subscription
+      update(ref(db, `stores/${uid}/subscription`), {
+        status: "Active",
+        paid_at: now,
+        transaction_id: paymentDetails.transactionId || "",
+        order_id: orderId,
+        price: Number(paymentDetails.amount) || 570,
+        currency: paymentDetails.currency || "EGP",
+      }),
+    ];
+
     await Promise.allSettled(promises);
   }
 
@@ -215,10 +257,12 @@ export async function activateSubscription(
 export async function getSubscriptionByStore(storeId: string): Promise<SubscriptionRecord | null> {
   const db = getRtdbInstance();
   if (!db || !storeId) return null;
+  const uid = storeId.replace(/^store_/, "");
   try {
-    const snap = await get(ref(db, `subscriptions/${storeId}`));
+    const snap = await get(ref(db, `subscriptions/${uid}`));
     if (snap.exists()) {
-      return snap.val() as SubscriptionRecord;
+      const val = snap.val();
+      return (val.sub_1 || Object.values(val)[0] || val) as SubscriptionRecord;
     }
   } catch (err) {
     console.warn("Error fetching subscription for store:", err);
