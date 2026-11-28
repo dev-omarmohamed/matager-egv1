@@ -37,7 +37,7 @@ import {
   AlertCircle,
 } from "lucide-react";
 import { APP_ROUTES } from "@/config/routes";
-import { setupStoreOwnerAccount } from "@/lib/firestore-service";
+import { prepareStoreOwnerAuth, setupStoreOwnerAccount } from "@/lib/firestore-service";
 import { savePendingSubscriptionAndPayment } from "@/lib/kashier-service";
 import { auth } from "@/lib/firebase";
 import { signInWithEmailAndPassword, sendPasswordResetEmail } from "firebase/auth";
@@ -664,37 +664,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       const cleanPhoneDigits = phone.replace(/\D/g, "");
       const fullPhone = `${phoneCountryCode}${cleanPhoneDigits}`;
 
-      setupStoreOwnerAccount({
-        salesChannel: finalSalesChannel,
-        expectedVolume,
-        tierPrice,
-        currency: activeCountryObj.currency,
-        storeName: storeName.trim(),
-        legalName: legalName.trim() || storeName.trim(),
-        category,
-        country,
-        city,
-        address: finalAddress,
+      // 1. Prepare Firebase Auth credentials (does NOT push any store data to RTDB yet)
+      prepareStoreOwnerAuth({
         email,
-        phone: fullPhone,
         password: signupPassword || "MatagerStore2026!",
-        selectedPlan,
+        storeName: storeName.trim(),
       })
-        .then(async ({ store, user }) => {
-          const sId = store?.id || `store_${Date.now()}`;
-          const uId = user?.id || `owner_${Date.now()}`;
-
-          if (typeof window !== "undefined") {
-            localStorage.setItem("matager_user_role", "merchant");
-            localStorage.setItem("matager_current_store_id", sId);
-            localStorage.setItem("matager_active_store_id", sId);
-            localStorage.setItem("matager_active_store_name", storeName);
-            if (uId) {
-              localStorage.setItem("matager_active_user_id", uId);
-            }
-          }
-
-          // 1. Generate unique order ID for Kashier session
+        .then(async ({ uid, idToken, userEmail }) => {
+          const sId = `store_${uid}`;
           const orderId = `sub_${sId}_${Date.now()}`;
           const numPrice =
             typeof tierPrice === "number"
@@ -703,8 +680,33 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           const currencyCode = activeCountryObj.currency || "EGP";
           const posCount = modalPricingMode === "pos_only" ? posOnlyPosCount : catalogPosCount;
 
+          const pendingOnboardingData = {
+            uid,
+            idToken,
+            storeId: sId,
+            orderId,
+            salesChannel: finalSalesChannel,
+            expectedVolume,
+            tierPrice: numPrice,
+            currency: currencyCode,
+            storeName: storeName.trim(),
+            legalName: legalName.trim() || storeName.trim(),
+            category,
+            country,
+            city,
+            address: finalAddress,
+            email: userEmail || email,
+            phone: fullPhone,
+            password: signupPassword || "MatagerStore2026!",
+            selectedPlan,
+            modalPricingMode,
+            modalBilling,
+            posCount,
+            createdAt: new Date().toISOString(),
+          };
+
           try {
-            // 2. Call Kashier Payment Sessions API route
+            // 2. Call Kashier Payment Sessions API route with staged onboarding payload
             const sessionRes = await fetch("/api/kashier/create-session", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
@@ -713,12 +715,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 currency: currencyCode,
                 orderId,
                 storeId: sId,
-                customerEmail: email,
+                customerEmail: userEmail || email,
                 customerPhone: fullPhone,
                 locale: isAr ? "ar" : "en",
+                pendingOnboarding: pendingOnboardingData,
                 metaData: {
-                  storeName,
-                  legalName: legalName || storeName,
+                  storeName: storeName.trim(),
+                  legalName: legalName.trim() || storeName.trim(),
                   category,
                   planId: selectedVolumeTier || "starter",
                   selectedPlan,
@@ -741,34 +744,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               );
             }
 
-            // 3. Persist pending subscription & payment records in RTDB:
-            // - subscriptions/{storeId}
-            // - subscriptions_by_order/{orderId}
-            // - payments/{orderId}
-            await savePendingSubscriptionAndPayment({
-              storeId: sId,
-              ownerId: uId,
-              orderId,
-              storeName,
-              legalName: legalName || storeName,
-              category,
-              ownerEmail: email,
-              ownerPhone: fullPhone,
-              pricingMode: modalPricingMode,
-              billingCycle: modalBilling,
-              planId: selectedVolumeTier || "starter",
-              selectedPlan,
-              expectedVolume,
-              posCount,
-              amount: numPrice,
-              currency: currencyCode,
-              provider: "kashier",
-              sessionId: sessionJson.sessionId || "",
-              sessionUrl: sessionJson.sessionUrl,
-            });
-
-            // 4. Save pending checkout context in localStorage
+            // 3. Save pending onboarding & subscription context in localStorage
+            // NOTE: Store data is NOT pushed to RTDB yet! Provisioning only occurs post-payment.
             if (typeof window !== "undefined") {
+              localStorage.setItem(
+                "matager_pending_onboarding",
+                JSON.stringify(pendingOnboardingData)
+              );
               localStorage.setItem(
                 "matager_pending_subscription",
                 JSON.stringify({
@@ -784,7 +766,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 })
               );
 
-              // 5. Redirect immediately to Kashier hosted checkout page
+              // 4. Redirect immediately to Kashier hosted checkout page
               window.location.href = sessionJson.sessionUrl;
             }
           } catch (paymentErr: any) {
@@ -799,13 +781,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           }
         })
         .catch((err) => {
-          console.error("Firebase store setup error:", err);
+          console.error("Auth preparation error:", err);
           setIsLaunching(false);
           setSignupLaunchError(
             err?.message ||
               (isAr
-                ? "تعذر إنشاء حساب المتجر. يرجى المحاولة مرة أخرى."
-                : "Failed to setup store account. Please try again.")
+                ? "تعذر إعداد الحساب وجلسة الدفع. يرجى المحاولة مرة أخرى."
+                : "Failed to initialize account and payment session. Please try again.")
           );
         });
     }
