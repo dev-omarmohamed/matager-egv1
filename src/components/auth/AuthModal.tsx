@@ -1445,7 +1445,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const canAdvanceCurrentStep =
     isSignupStepValid() && !isLaunching && !isCreatingSession && !isVerifyingPayment;
   const stepProgressPercent = (signupStep / TOTAL_SIGNUP_STEPS) * 100;
-  const nextStepLabel = useMemo(() => {
+  const nextStepLabel = (() => {
     if (signupStep < 6) {
       return isAr ? NEXT_STEP_HINTS[signupStep].ar : NEXT_STEP_HINTS[signupStep].en;
     }
@@ -1472,15 +1472,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           ? "الانتقال لصفحة كاشير"
           : "Open Kashier Checkout";
     }
-  }, [
-    signupStep,
-    isAr,
-    isVerifyingPayment,
-    isCreatingSession,
-    checkoutMode,
-    paymentSession,
-    hostedPageOpened,
-  ]);
+  })();
   const viewKey = `${screen}-${selectedRole}-${mode}-${signupStep}-${modalPricingMode}-${signinForgotMode}-${isSignupSuccess}`;
 
   return (
