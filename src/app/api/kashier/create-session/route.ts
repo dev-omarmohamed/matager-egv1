@@ -6,9 +6,9 @@ const KASHIER_API_BASE =
 const KASHIER_API_KEY =
   process.env.KASHIER_API_KEY || "7b4477ca-cb1b-4680-8620-c1b42dc0bd05";
 const KASHIER_SECRET_KEY =
-  process.env.KASHIER_SECRET_KEY || KASHIER_API_KEY;
+  process.env.KASHIER_SECRET_KEY || "ksk_test_VVcd9ndPVnA2vYCL8TZ473vkAeOP4lXrDWSIEUnWORo";
 const KASHIER_MERCHANT_ID =
-  process.env.KASHIER_MERCHANT_ID || "MID-23420-136";
+  process.env.KASHIER_MERCHANT_ID || "MID-35927-940";
 
 export async function POST(req: Request) {
   try {
@@ -73,27 +73,23 @@ export async function POST(req: Request) {
     const proto = req.headers.get("x-forwarded-proto") || "http";
     const origin = `${proto}://${host}`;
 
+    // Kashier URL validator requires standard URL format without custom port numbers in hostname
+    const redirectBase = (process.env.KASHIER_REDIRECT_BASE_URL || origin).replace(/:\d+/, "");
     const resolvedRedirect =
       merchantRedirect ||
-      `${origin}/payment/callback?storeId=${encodeURIComponent(storeId)}&orderId=${encodeURIComponent(orderId)}`;
+      `${redirectBase}/payment/callback?storeId=${encodeURIComponent(storeId)}&orderId=${encodeURIComponent(orderId)}`;
 
     const resolvedLocale = String(locale).toLowerCase() === "ar" ? "ar" : "en";
     const resolvedCurrency = (currency || "EGP").toUpperCase();
 
-    // 3. Construct Kashier session payload
+    // 3. Construct Kashier session payload matching Kashier v3 payment sessions specification
     const kashierPayload = {
       amount: formattedAmount,
       currency: resolvedCurrency,
       order: orderId,
-      orderId: orderId,
       merchantId: KASHIER_MERCHANT_ID,
       merchantRedirect: resolvedRedirect,
       display: resolvedLocale,
-      type: "one-time",
-      paymentType: "credit",
-      expireAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
-      maxFailureAttempts: 3,
-      allowedMethods: "card,wallet",
       customer: {
         email: customerEmail || "merchant@matager.com",
         phone: customerPhone || "",
