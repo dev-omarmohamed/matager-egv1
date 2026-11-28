@@ -160,6 +160,24 @@ function PaymentCallbackContent() {
             }
             localStorage.removeItem("matager_pending_onboarding");
             localStorage.removeItem("matager_pending_subscription");
+
+            // If loaded inside an iframe, notify parent window immediately
+            if (window.parent && window.parent !== window) {
+              try {
+                window.parent.postMessage(
+                  {
+                    type: "KASHIER_PAYMENT_SUCCESS",
+                    source: "kashier_callback",
+                    storeId: resolvedStoreId,
+                    orderId: resolvedOrderId,
+                    transactionId: resolvedTxn,
+                  },
+                  "*"
+                );
+              } catch (e) {
+                console.warn("Could not postMessage to parent window:", e);
+              }
+            }
           }
 
           if (!isMounted) return;

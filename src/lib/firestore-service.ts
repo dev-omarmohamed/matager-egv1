@@ -149,7 +149,7 @@ export async function pushStoreRecordToRTDB({
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(storeNode),
           }),
-          fetch(`${RTDB_BASE}/subscription/${uid}/${subRecordId}.json${authQuery}`, {
+          fetch(`${RTDB_BASE}/subscriptions/${uid}/${subRecordId}.json${authQuery}`, {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(singleSubscriptionRecord),
@@ -182,7 +182,7 @@ export async function pushStoreRecordToRTDB({
   // Method 3: Firebase RTDB Client SDK
   try {
     await rtdbSet(rtdbRef(rtdb, `stores/${uid}`), storeNode);
-    await rtdbSet(rtdbRef(rtdb, `subscription/${uid}/${subRecordId}`), singleSubscriptionRecord);
+    await rtdbSet(rtdbRef(rtdb, `subscriptions/${uid}/${subRecordId}`), singleSubscriptionRecord);
     await rtdbSet(rtdbRef(rtdb, `client/${uid}`), clientNode);
     await rtdbUpdate(rtdbRef(rtdb, `shopper`), shopperNode);
     await rtdbRemove(rtdbRef(rtdb, `${uid}`)).catch(() => null);

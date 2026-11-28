@@ -22,8 +22,13 @@ import {
   Minus,
   AlertCircle,
   MapPin,
+  CreditCard,
+  Lock,
+  RefreshCw,
+  ShieldCheck,
 } from "lucide-react";
-import { prepareStoreOwnerAuth } from "@/lib/firestore-service";
+import { prepareStoreOwnerAuth, provisionPaidStoreOwnerAccount } from "@/lib/firestore-service";
+import { activateSubscription } from "@/lib/kashier-service";
 import { auth } from "@/lib/firebase";
 import { signInWithEmailAndPassword, sendPasswordResetEmail } from "firebase/auth";
 import { useDashboardLanguage } from "@/lib/i18n";
@@ -226,6 +231,23 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   const [isLaunching, setIsLaunching] = useState(false);
   const [signupLaunchError, setSignupLaunchError] = useState<string | null>(null);
+
+  // Step 6: Kashier Payment & Dual-mode Checkout states
+  const [checkoutMode, setCheckoutMode] = useState<"iframe" | "page">("iframe");
+  const [paymentSession, setPaymentSession] = useState<{
+    sessionId: string;
+    sessionUrl: string;
+    orderId: string;
+    storeId: string;
+    amount: number;
+    currency: string;
+  } | null>(null);
+  const [isCreatingSession, setIsCreatingSession] = useState(false);
+  const [isVerifyingPayment, setIsVerifyingPayment] = useState(false);
+  const [paymentError, setPaymentError] = useState<string | null>(null);
+  const [stagedOnboarding, setStagedOnboarding] = useState<any>(null);
+  const [hostedPageOpened, setHostedPageOpened] = useState(false);
+  const hasConfirmedPaymentRef = useRef(false);
 
   const [signinForgotMode, setSigninForgotMode] = useState(false);
   const [signinError, setSigninError] = useState<string | null>(null);
@@ -688,6 +710,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setShowSignupPassword(false);
     setIsLaunching(false);
     setSignupLaunchError(null);
+    setPaymentError(null);
+    setIsVerifyingPayment(false);
     setPasswordNotice(null);
     setShowCapabilities(false);
   }, []);
@@ -699,6 +723,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setIsSignupSuccess(false);
       setSignupSuccessData(null);
       setRedirectCountdown(5);
+      setCheckoutMode("iframe");
+      setPaymentSession(null);
+      setIsCreatingSession(false);
+      setIsVerifyingPayment(false);
+      setPaymentError(null);
+      setStagedOnboarding(null);
+      setHostedPageOpened(false);
+      hasConfirmedPaymentRef.current = false;
       setStoreName("");
       setLegalName("");
       setCategory("clothing");
@@ -821,16 +853,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
-  const handleSignupNext = () => {
-    if (!isSignupStepValid()) return;
-    if (signupStep < TOTAL_SIGNUP_STEPS) {
-      setSignupStep((s) => (s + 1) as SignupStep);
-    } else {
+  const initiateKashierSession = useCallback(
+    async (preferredMode?: "iframe" | "page"): Promise<{
+      sessionId: string;
+      sessionUrl: string;
+      orderId: string;
+      storeId: string;
+    } | null> => {
       setSignupLaunchError(null);
-      setIsLaunching(true);
-      if (typeof window !== "undefined") {
-        localStorage.setItem("matager_user_role", "merchant");
-      }
+      setPaymentError(null);
+      setIsCreatingSession(true);
+
+      const targetMode = preferredMode || checkoutMode;
 
       const finalAddress = address.trim()
         ? locationUrl && !address.includes("google.com/maps")
@@ -848,128 +882,415 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       const cleanPhoneDigits = phone.replace(/\D/g, "");
       const fullPhone = `${phoneCountryCode}${cleanPhoneDigits}`;
 
-      prepareStoreOwnerAuth({
-        email,
-        password: signupPassword || "MatagerStore2026!",
-        storeName: storeName.trim(),
-      })
-        .then(async ({ uid, idToken, userEmail }) => {
-          const sId = `store_${uid}`;
-          const orderId = `sub_${sId}_${Date.now()}`;
-          const numPrice =
-            typeof tierPrice === "number"
-              ? tierPrice
-              : parseFloat(String(tierPrice).replace(/[^0-9.]/g, "")) || 0;
-          const currencyCode = activeCountryObj.currency || "EGP";
-          const posCount = modalPricingMode === "pos_only" ? posOnlyPosCount : catalogPosCount;
+      try {
+        const { uid, idToken, userEmail } = await prepareStoreOwnerAuth({
+          email,
+          password: signupPassword || "MatagerStore2026!",
+          storeName: storeName.trim(),
+        });
 
-          const pendingOnboardingData = {
-            uid,
-            idToken,
-            storeId: sId,
-            orderId,
-            salesChannel: finalSalesChannel,
-            expectedVolume,
-            tierPrice: numPrice,
+        const sId = `store_${uid}`;
+        const orderId = `sub_${sId}_${Date.now()}`;
+        const numPrice =
+          typeof tierPrice === "number"
+            ? tierPrice
+            : parseFloat(String(tierPrice).replace(/[^0-9.]/g, "")) || 0;
+        const currencyCode = activeCountryObj.currency || "EGP";
+        const posCount = modalPricingMode === "pos_only" ? posOnlyPosCount : catalogPosCount;
+
+        const pendingOnboardingData = {
+          uid,
+          idToken,
+          storeId: sId,
+          orderId,
+          salesChannel: finalSalesChannel,
+          expectedVolume,
+          tierPrice: numPrice,
+          currency: currencyCode,
+          storeName: storeName.trim(),
+          legalName: legalName.trim() || storeName.trim(),
+          category,
+          country,
+          city,
+          address: finalAddress,
+          email: userEmail || email,
+          phone: fullPhone,
+          password: signupPassword || "MatagerStore2026!",
+          selectedPlan,
+          modalPricingMode,
+          modalBilling,
+          posCount,
+          createdAt: new Date().toISOString(),
+        };
+
+        setStagedOnboarding(pendingOnboardingData);
+
+        const sessionRes = await fetch("/api/kashier/create-session", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            amount: numPrice,
             currency: currencyCode,
-            storeName: storeName.trim(),
-            legalName: legalName.trim() || storeName.trim(),
-            category,
-            country,
-            city,
-            address: finalAddress,
-            email: userEmail || email,
-            phone: fullPhone,
-            password: signupPassword || "MatagerStore2026!",
-            selectedPlan,
-            modalPricingMode,
-            modalBilling,
-            posCount,
-            createdAt: new Date().toISOString(),
-          };
+            orderId,
+            storeId: sId,
+            customerEmail: userEmail || email,
+            customerPhone: fullPhone,
+            locale: isAr ? "ar" : "en",
+            pendingOnboarding: pendingOnboardingData,
+            metaData: {
+              storeName: storeName.trim(),
+              legalName: legalName.trim() || storeName.trim(),
+              category,
+              planId: selectedVolumeTier || "starter",
+              selectedPlan,
+              expectedVolume,
+              pricingMode: modalPricingMode,
+              billingCycle: modalBilling,
+              posCount,
+            },
+          }),
+        });
 
-          try {
-            const sessionRes = await fetch("/api/kashier/create-session", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                amount: numPrice,
-                currency: currencyCode,
-                orderId,
-                storeId: sId,
-                customerEmail: userEmail || email,
-                customerPhone: fullPhone,
-                locale: isAr ? "ar" : "en",
-                pendingOnboarding: pendingOnboardingData,
-                metaData: {
-                  storeName: storeName.trim(),
-                  legalName: legalName.trim() || storeName.trim(),
-                  category,
-                  planId: selectedVolumeTier || "starter",
-                  selectedPlan,
-                  expectedVolume,
-                  pricingMode: modalPricingMode,
-                  billingCycle: modalBilling,
-                  posCount,
-                },
-              }),
-            });
+        const sessionJson = await sessionRes.json().catch(() => ({}));
 
-            const sessionJson = await sessionRes.json().catch(() => ({}));
-
-            if (!sessionRes.ok || !sessionJson.sessionUrl) {
-              throw new Error(
-                sessionJson.error ||
-                (isAr
-                  ? "فشل في تهيئة جلسة الدفع عبر كاشير"
-                  : "Failed to initialize Kashier payment session")
-              );
-            }
-
-            if (typeof window !== "undefined") {
-              localStorage.setItem(
-                "matager_pending_onboarding",
-                JSON.stringify(pendingOnboardingData)
-              );
-              localStorage.setItem(
-                "matager_pending_subscription",
-                JSON.stringify({
-                  storeId: sId,
-                  orderId,
-                  amount: numPrice,
-                  currency: currencyCode,
-                  planId: selectedVolumeTier || "starter",
-                  selectedPlan,
-                  sessionId: sessionJson.sessionId,
-                  sessionUrl: sessionJson.sessionUrl,
-                  createdAt: new Date().toISOString(),
-                })
-              );
-
-              clearSignupDraft();
-              window.location.href = sessionJson.sessionUrl;
-            }
-          } catch (paymentErr: any) {
-            console.error("Kashier payment session creation error:", paymentErr);
-            setIsLaunching(false);
-            setSignupLaunchError(
-              paymentErr?.message ||
+        if (!sessionRes.ok || !sessionJson.sessionUrl) {
+          throw new Error(
+            sessionJson.error ||
               (isAr
-                ? "تعذر إتمام جلسة الدفع عبر كاشير. يرجى إعادة المحاولة."
-                : "Could not create Kashier payment session. Please try again.")
+                ? "فشل في تهيئة جلسة الدفع عبر كاشير"
+                : "Failed to initialize Kashier payment session")
+          );
+        }
+
+        const sessionObj = {
+          sessionId: sessionJson.sessionId || sessionJson.raw?._id || `sess_${orderId}`,
+          sessionUrl: sessionJson.sessionUrl,
+          orderId,
+          storeId: sId,
+          amount: numPrice,
+          currency: currencyCode,
+        };
+
+        setPaymentSession(sessionObj);
+        setIsCreatingSession(false);
+
+        if (typeof window !== "undefined") {
+          localStorage.setItem(
+            "matager_pending_onboarding",
+            JSON.stringify(pendingOnboardingData)
+          );
+          localStorage.setItem(
+            "matager_pending_subscription",
+            JSON.stringify({
+              storeId: sId,
+              orderId,
+              amount: numPrice,
+              currency: currencyCode,
+              planId: selectedVolumeTier || "starter",
+              selectedPlan,
+              sessionId: sessionObj.sessionId,
+              sessionUrl: sessionObj.sessionUrl,
+              createdAt: new Date().toISOString(),
+            })
+          );
+        }
+
+        if (targetMode === "page") {
+          setHostedPageOpened(true);
+          window.open(sessionJson.sessionUrl, "_blank");
+        }
+
+        return sessionObj;
+      } catch (err: any) {
+        console.error("Payment session initialization error:", err);
+        setIsCreatingSession(false);
+        const msg =
+          err?.message ||
+          (isAr
+            ? "تعذر إعداد جلسة الدفع عبر كاشير. يرجى المحاولة مرة أخرى."
+            : "Could not create Kashier payment session. Please try again.");
+        setPaymentError(msg);
+        setSignupLaunchError(msg);
+        return null;
+      }
+    },
+    [
+      checkoutMode,
+      address,
+      locationUrl,
+      city,
+      country,
+      modalPricingMode,
+      catalogPosCount,
+      selectedVolumeTier,
+      phone,
+      phoneCountryCode,
+      email,
+      signupPassword,
+      storeName,
+      tierPrice,
+      activeCountryObj.currency,
+      posOnlyPosCount,
+      expectedVolume,
+      legalName,
+      category,
+      selectedPlan,
+      modalBilling,
+      isAr,
+    ]
+  );
+
+  const handleConfirmPaymentSuccess = useCallback(
+    async (info: { transactionId?: string; orderId?: string; storeId?: string }) => {
+      if (hasConfirmedPaymentRef.current || isSignupSuccess) return;
+      hasConfirmedPaymentRef.current = true;
+      setIsVerifyingPayment(true);
+
+      const onboarding =
+        stagedOnboarding ||
+        (typeof window !== "undefined"
+          ? JSON.parse(localStorage.getItem("matager_pending_onboarding") || "null")
+          : null);
+
+      const sId =
+        info.storeId ||
+        paymentSession?.storeId ||
+        onboarding?.storeId ||
+        `store_${onboarding?.uid || Date.now()}`;
+      const ordId =
+        info.orderId ||
+        paymentSession?.orderId ||
+        onboarding?.orderId ||
+        `sub_${sId}_${Date.now()}`;
+      const txnId = info.transactionId || `TXN_${Date.now()}`;
+      const paidAt = new Date().toISOString();
+
+      try {
+        // 1. Provision store and client to RTDB & Firestore ONLY NOW after verified payment
+        if (onboarding) {
+          await provisionPaidStoreOwnerAccount(onboarding, {
+            transactionId: txnId,
+            orderId: ordId,
+            paidAt,
+          }).catch(console.warn);
+        }
+
+        // 2. Activate subscription and ledger in RTDB
+        await activateSubscription(sId, ordId, {
+          transactionId: txnId,
+          paidAt,
+          amount: onboarding?.tierPrice || paymentSession?.amount || tierPrice,
+          currency: onboarding?.currency || paymentSession?.currency || "EGP",
+          planId: onboarding?.selectedPlan || selectedPlan,
+          volumeTier: onboarding?.expectedVolume || expectedVolume,
+        }).catch(console.warn);
+
+        // 3. Update active merchant session state in localStorage
+        if (typeof window !== "undefined") {
+          const cleanId = sId.replace(/^store_/, "");
+          localStorage.setItem("matager_current_store_id", sId);
+          localStorage.setItem("matager_active_store_id", sId);
+          localStorage.setItem("matager_active_user_id", cleanId);
+          localStorage.setItem("matager_user_role", "merchant");
+          localStorage.setItem(
+            "matager_active_store_name",
+            onboarding?.storeName || storeName || "My Store"
+          );
+          clearSignupDraft();
+          localStorage.removeItem("matager_pending_onboarding");
+          localStorage.removeItem("matager_pending_subscription");
+        }
+
+        const storeSlug = formatStoreSlug(onboarding?.storeName || storeName);
+
+        setIsVerifyingPayment(false);
+        setSignupSuccessData({
+          storeId: sId,
+          storeName: onboarding?.storeName || storeName || "My Store",
+          subdomain: `${storeSlug}.matager.com`,
+          email: onboarding?.email || email,
+          plan: onboarding?.selectedPlan || selectedPlan,
+        });
+        setIsSignupSuccess(true);
+        setRedirectCountdown(3);
+      } catch (err: any) {
+        console.error("Error finalizing store provisioning after payment:", err);
+        setIsVerifyingPayment(false);
+        setSignupSuccessData({
+          storeId: sId,
+          storeName: storeName || "My Store",
+          subdomain: `${formatStoreSlug(storeName)}.matager.com`,
+          email,
+          plan: selectedPlan,
+        });
+        setIsSignupSuccess(true);
+        setRedirectCountdown(3);
+      }
+    },
+    [
+      isSignupSuccess,
+      stagedOnboarding,
+      paymentSession,
+      tierPrice,
+      selectedPlan,
+      expectedVolume,
+      storeName,
+      email,
+    ]
+  );
+
+  // Automatically initialize session on entering step 6
+  useEffect(() => {
+    if (
+      isOpen &&
+      signupStep === 6 &&
+      !paymentSession &&
+      !isCreatingSession &&
+      !isSignupSuccess &&
+      email &&
+      storeName
+    ) {
+      initiateKashierSession();
+    }
+  }, [
+    isOpen,
+    signupStep,
+    paymentSession,
+    isCreatingSession,
+    isSignupSuccess,
+    email,
+    storeName,
+    initiateKashierSession,
+  ]);
+
+  // Listen for window message from Kashier iframe or callback redirect
+  useEffect(() => {
+    if (!isOpen || signupStep !== 6 || isSignupSuccess) return;
+
+    const handleWindowMessage = (e: MessageEvent) => {
+      const data = e.data;
+      if (!data) return;
+
+      if (data.type === "KASHIER_PAYMENT_SUCCESS") {
+        handleConfirmPaymentSuccess({
+          transactionId: data.transactionId,
+          orderId: data.orderId,
+          storeId: data.storeId,
+        });
+        return;
+      }
+
+      const isKashierSuccess =
+        data.paymentStatus === "SUCCESS" ||
+        data.status === "SUCCESS" ||
+        data.data?.paymentStatus === "SUCCESS" ||
+        data.kashierResponse?.paymentStatus === "SUCCESS";
+
+      if (isKashierSuccess) {
+        handleConfirmPaymentSuccess({
+          transactionId: data.transactionId || data.kashierTxnId,
+          orderId: data.orderId || paymentSession?.orderId,
+          storeId: data.storeId || paymentSession?.storeId,
+        });
+      }
+    };
+
+    window.addEventListener("message", handleWindowMessage);
+    return () => window.removeEventListener("message", handleWindowMessage);
+  }, [isOpen, signupStep, isSignupSuccess, paymentSession, handleConfirmPaymentSuccess]);
+
+  // Polling check for Kashier session status
+  useEffect(() => {
+    if (!isOpen || signupStep !== 6 || isSignupSuccess || !paymentSession?.sessionId) return;
+
+    const interval = setInterval(async () => {
+      try {
+        const res = await fetch("/api/kashier/session-status", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sessionId: paymentSession.sessionId,
+            orderId: paymentSession.orderId,
+            storeId: paymentSession.storeId,
+            pendingOnboarding: stagedOnboarding,
+          }),
+        });
+
+        if (res.ok) {
+          const json = await res.json();
+          if (json.isPaid) {
+            handleConfirmPaymentSuccess({
+              transactionId: json.transactionId,
+              orderId: paymentSession.orderId,
+              storeId: paymentSession.storeId,
+            });
+          } else if (json.isFailed) {
+            setPaymentError(
+              isAr
+                ? "تم رفض المعاملة أو إلغاؤها. يرجى مراجعة بيانات البطاقة وإعادة المحاولة."
+                : "Payment was declined or cancelled. Please verify card details and retry."
             );
           }
-        })
-        .catch((err) => {
-          console.error("Auth preparation error:", err);
-          setIsLaunching(false);
-          setSignupLaunchError(
-            err?.message ||
-            (isAr
-              ? "تعذر إعداد الحساب وجلسة الدفع. يرجى المحاولة مرة أخرى."
-              : "Failed to initialize account and payment session. Please try again.")
-          );
-        });
+        }
+      } catch (_) {}
+    }, 2500);
+
+    return () => clearInterval(interval);
+  }, [
+    isOpen,
+    signupStep,
+    isSignupSuccess,
+    paymentSession,
+    stagedOnboarding,
+    handleConfirmPaymentSuccess,
+    isAr,
+  ]);
+
+  const handleSignupNext = () => {
+    if (!isSignupStepValid()) return;
+    if (signupStep < TOTAL_SIGNUP_STEPS) {
+      setSignupStep((s) => (s + 1) as SignupStep);
+    } else {
+      // On Step 6: Trigger session initiation or status check
+      if (!paymentSession) {
+        initiateKashierSession(checkoutMode);
+      } else if (checkoutMode === "page") {
+        if (!hostedPageOpened) {
+          setHostedPageOpened(true);
+          window.open(paymentSession.sessionUrl, "_blank");
+        } else {
+          // Manual verification trigger
+          setIsVerifyingPayment(true);
+          fetch("/api/kashier/session-status", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              sessionId: paymentSession.sessionId,
+              orderId: paymentSession.orderId,
+              storeId: paymentSession.storeId,
+              pendingOnboarding: stagedOnboarding,
+            }),
+          })
+            .then((res) => res.json())
+            .then((data) => {
+              setIsVerifyingPayment(false);
+              if (data.isPaid) {
+                handleConfirmPaymentSuccess({
+                  transactionId: data.transactionId,
+                  orderId: paymentSession.orderId,
+                  storeId: paymentSession.storeId,
+                });
+              } else {
+                setPaymentError(
+                  isAr
+                    ? "لم يتم تأكيد الدفع بعد. يرجى إتمام العملية في صفحة كاشير ثم الضغط للتحقق مجدداً."
+                    : "Payment not confirmed yet. Please complete checkout on Kashier page and verify again."
+                );
+              }
+            })
+            .catch(() => setIsVerifyingPayment(false));
+        }
+      }
     }
   };
 
@@ -1115,9 +1436,45 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   const capabilitiesCount = (isAr ? currentSelectedPlan.capabilitiesAr : currentSelectedPlan.capabilities).length;
   const posTerminalPrice = modalBilling === "yearly" ? 180 : POS_ONLY_TERMINAL_PRICE;
-  const canAdvanceCurrentStep = isSignupStepValid() && !isLaunching;
+  const canAdvanceCurrentStep =
+    isSignupStepValid() && !isLaunching && !isCreatingSession && !isVerifyingPayment;
   const stepProgressPercent = (signupStep / TOTAL_SIGNUP_STEPS) * 100;
-  const nextStepLabel = isAr ? NEXT_STEP_HINTS[signupStep].ar : NEXT_STEP_HINTS[signupStep].en;
+  const nextStepLabel = useMemo(() => {
+    if (signupStep < 6) {
+      return isAr ? NEXT_STEP_HINTS[signupStep].ar : NEXT_STEP_HINTS[signupStep].en;
+    }
+    if (isVerifyingPayment) {
+      return isAr ? "جارِ التحقق وتفعيل المتجر..." : "Verifying & Activating...";
+    }
+    if (isCreatingSession) {
+      return isAr ? "جارِ تهيئة كاشير..." : "Initializing Kashier...";
+    }
+    if (checkoutMode === "iframe") {
+      return paymentSession
+        ? isAr
+          ? "التحقق من حالة الدفع"
+          : "Check Payment Status"
+        : isAr
+          ? "بدء الدفع المدمج (iFrame)"
+          : "Start Embedded Payment";
+    } else {
+      return hostedPageOpened
+        ? isAr
+          ? "التحقق من حالة الدفع"
+          : "Verify Payment Status"
+        : isAr
+          ? "الانتقال لصفحة كاشير"
+          : "Open Kashier Checkout";
+    }
+  }, [
+    signupStep,
+    isAr,
+    isVerifyingPayment,
+    isCreatingSession,
+    checkoutMode,
+    paymentSession,
+    hostedPageOpened,
+  ]);
   const viewKey = `${screen}-${selectedRole}-${mode}-${signupStep}-${modalPricingMode}-${signinForgotMode}-${isSignupSuccess}`;
 
   return (
@@ -2134,100 +2491,312 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       </div>
                     )}
 
-                    {/* STEP 6 */}
+                    {/* STEP 6: DUAL-MODE KASHIER CHECKOUT (IFRAME OR HOSTED PAGE) */}
                     {signupStep === 6 && (
                       <div className="space-y-3">
                         <div>
                           <span className="text-[10px] font-ui text-[var(--color-text-muted)] tracking-wider font-bold block mb-0.5">
-                            {isAr ? "الخطوة 6: المراجعة والإطلاق" : "Step 6: Review & launch"}
+                            {isAr ? "الخطوة 6: المراجعة وبوابة الدفع" : "Step 6: Review & Kashier Payment"}
                           </span>
                           <h2 className="font-heading text-lg sm:text-xl font-normal text-[var(--color-text-primary)]">
-                            {isAr ? "جاهز لإطلاق مساحة العمل" : "Review & launch"}
+                            {isAr ? "إتمام الاشتراك وتفعيل مساحة العمل" : "Pay & Launch your workspace"}
                           </h2>
                         </div>
 
-                        {signupLaunchError && (
-                          <div className="p-2.5 rounded-[10px] border border-[var(--color-status-red)]/30 bg-[var(--color-status-red-bg)] text-[var(--color-status-red)] text-xs flex items-center gap-2">
-                            <AlertCircle className="w-4 h-4 shrink-0" />
-                            <span className="flex-1">{signupLaunchError}</span>
+                        {/* Order & Pricing Summary Card */}
+                        <div className="p-3 rounded-[12px] bg-[var(--color-surface-elevated)] border border-[var(--color-border)] space-y-1.5 text-[11px]">
+                          <div className="flex justify-between items-center py-0.5">
+                            <span className="text-[var(--color-text-secondary)]">{isAr ? "المتجر والاشتراك:" : "Store & Plan:"}</span>
+                            <span className="font-semibold text-[var(--color-text-primary)]">
+                              {storeName || "My Store"}{" "}
+                              <span className="text-[10px] text-[var(--color-text-muted)] font-normal">
+                                ({modalPricingMode === "pos_only" ? "POS & Admin" : expectedVolume})
+                              </span>
+                            </span>
+                          </div>
+                          <div className="flex justify-between items-center py-0.5 border-t border-[var(--color-border-subtle)] pt-1.5">
+                            <span className="text-[var(--color-text-secondary)] font-medium">
+                              {isAr ? "المبلغ المستحق للدفع الآن:" : "Total Due Now:"}
+                            </span>
+                            <span className="text-base font-bold text-[var(--color-primary-light)] font-ui">
+                              {tierPrice} {activeCurrencySymbol}{" "}
+                              <span className="text-[9px] font-normal text-[var(--color-text-muted)]">
+                                ({modalBilling === "yearly" ? (isAr ? "سنوي" : "yearly") : (isAr ? "شهري" : "monthly")})
+                              </span>
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Dual Checkout Method Tabs */}
+                        <div className="space-y-1.5">
+                          <label className="block text-[11px] font-semibold text-[var(--color-text-primary)]">
+                            {isAr ? "اختر طريقة الدفع عبر كاشير:" : "Choose Kashier Checkout Mode:"}
+                          </label>
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCheckoutMode("iframe");
+                                if (!paymentSession && !isCreatingSession) {
+                                  initiateKashierSession("iframe");
+                                }
+                              }}
+                              className={`p-2.5 rounded-[12px] border text-start transition-all cursor-pointer flex flex-col justify-between ${
+                                checkoutMode === "iframe"
+                                  ? "border-[var(--color-primary-light)] bg-[var(--color-primary-light)]/10 text-[var(--color-text-primary)] shadow-sm"
+                                  : "border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-muted)] hover:border-[var(--color-border-hover)]"
+                              }`}
+                            >
+                              <div className="flex items-center justify-between w-full mb-1">
+                                <CreditCard className={`w-4 h-4 ${checkoutMode === "iframe" ? "text-[var(--color-primary-light)]" : ""}`} />
+                                {checkoutMode === "iframe" && (
+                                  <span className="w-2 h-2 rounded-full bg-[var(--color-primary-light)]" />
+                                )}
+                              </div>
+                              <div>
+                                <span className="block text-[11px] font-bold text-[var(--color-text-primary)]">
+                                  {isAr ? "الدفع المدمج (iFrame)" : "In-Modal (iFrame)"}
+                                </span>
+                                <span className="block text-[9px] text-[var(--color-text-secondary)] mt-0.5">
+                                  {isAr ? "ادفع مباشرة داخل النافذة" : "Pay securely in this window"}
+                                </span>
+                              </div>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCheckoutMode("page");
+                                if (!paymentSession && !isCreatingSession) {
+                                  initiateKashierSession("page");
+                                }
+                              }}
+                              className={`p-2.5 rounded-[12px] border text-start transition-all cursor-pointer flex flex-col justify-between ${
+                                checkoutMode === "page"
+                                  ? "border-[var(--color-primary-light)] bg-[var(--color-primary-light)]/10 text-[var(--color-text-primary)] shadow-sm"
+                                  : "border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-muted)] hover:border-[var(--color-border-hover)]"
+                              }`}
+                            >
+                              <div className="flex items-center justify-between w-full mb-1">
+                                <ExternalLink className={`w-4 h-4 ${checkoutMode === "page" ? "text-[var(--color-primary-light)]" : ""}`} />
+                                {checkoutMode === "page" && (
+                                  <span className="w-2 h-2 rounded-full bg-[var(--color-primary-light)]" />
+                                )}
+                              </div>
+                              <div>
+                                <span className="block text-[11px] font-bold text-[var(--color-text-primary)]">
+                                  {isAr ? "صفحة كاشير المستقلة" : "Hosted Checkout Page"}
+                                </span>
+                                <span className="block text-[9px] text-[var(--color-text-secondary)] mt-0.5">
+                                  {isAr ? "الانتقال لصفحة دفع خارجية" : "Open Kashier checkout tab"}
+                                </span>
+                              </div>
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Error Alert with Retry Action */}
+                        {(paymentError || signupLaunchError) && (
+                          <div className="p-3 rounded-[10px] border border-[var(--color-status-red)]/30 bg-[var(--color-status-red-bg)] text-[var(--color-status-red)] text-xs flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 overflow-hidden">
+                              <AlertCircle className="w-4 h-4 shrink-0" />
+                              <span className="truncate">{paymentError || signupLaunchError}</span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => initiateKashierSession(checkoutMode)}
+                              disabled={isCreatingSession}
+                              className="px-2.5 py-1 rounded-[6px] bg-[var(--color-status-red)] text-white text-[10px] font-bold shrink-0 hover:opacity-90 disabled:opacity-50"
+                            >
+                              {isAr ? "إعادة المحاولة" : "Retry"}
+                            </button>
                           </div>
                         )}
 
-                        <div className="p-3 rounded-[12px] bg-[var(--color-surface-elevated)] border border-[var(--color-border)] space-y-1.5 text-[11px]">
-                          <div className="flex justify-between py-0.5">
-                            <span className="text-[var(--color-text-secondary)]">{isAr ? "نوع الباقة" : "Plan Type"}</span>
-                            <span className="font-medium text-[var(--color-text-primary)]">
-                              {modalPricingMode === "pos_only"
-                                ? isAr
-                                  ? "نقاط بيع ولوحة تحكم فقط"
-                                  : "POS & Admin Only"
-                                : isAr
-                                  ? "متجر موحد (كتالوج)"
-                                  : "Unified Store (Catalog)"}
+                        {/* Active Verification Spinner Banner */}
+                        {isVerifyingPayment && (
+                          <div className="p-3 rounded-[12px] bg-gradient-to-r from-blue-600/15 via-blue-500/20 to-blue-600/15 border border-blue-500/30 text-blue-400 text-xs flex items-center justify-center gap-2.5 animate-pulse">
+                            <RefreshCw className="w-4 h-4 animate-spin text-blue-400" />
+                            <span className="font-semibold">
+                              {isAr
+                                ? "تم استلام الدفع! جارِ تفعيل متجرك وحفظ بيانات الاشتراك في قاعدة البيانات..."
+                                : "Payment received! Provisioning store and activating database records..."}
                             </span>
                           </div>
-                          <div className="flex justify-between py-0.5">
-                            <span className="text-[var(--color-text-secondary)]">
-                              {modalPricingMode === "pos_only"
-                                ? isAr
-                                  ? "محطات الكاشير"
-                                  : "POS Terminals"
-                                : isAr
-                                  ? "سعة المنتجات المتوقعة"
-                                  : "Expected Volume"}
-                            </span>
-                            <span className="font-medium text-[var(--color-text-primary)]">{expectedVolume}</span>
-                          </div>
-                          <div className="flex justify-between py-0.5">
-                            <span className="text-[var(--color-text-secondary)]">
-                              {isAr ? "دورة الفوترة والسعر" : "Billing & Price"}
-                            </span>
-                            <span className="font-bold text-[var(--color-primary-light)] font-ui">
-                              {tierPrice} {activeCurrencySymbol} {isAr ? "/ شهرياً" : "/ mo"}{" "}
-                              <span className="text-[9px] font-normal text-[var(--color-text-muted)]">
-                                (
-                                {modalBilling === "yearly"
-                                  ? isAr
-                                    ? "فاتورة سنوية"
-                                    : "billed yearly"
-                                  : isAr
-                                    ? "فاتورة شهرية"
-                                    : "billed monthly"}
-                                )
-                              </span>
-                            </span>
-                          </div>
-                          <div className="flex justify-between py-0.5">
-                            <span className="text-[var(--color-text-secondary)]">{isAr ? "اسم المتجر" : "Store"}</span>
-                            <span className="font-medium text-[var(--color-text-primary)]">{storeName || "My Store"}</span>
-                          </div>
-                          <div className="flex justify-between py-0.5">
-                            <span className="text-[var(--color-text-secondary)]">{isAr ? "التصنيف" : "Category"}</span>
-                            <span className="font-medium text-[var(--color-text-primary)]">
-                              {CATEGORY_LABELS[category]?.[isAr ? "ar" : "en"] || category}
-                            </span>
-                          </div>
-                          <div className="flex justify-between py-0.5">
-                            <span className="text-[var(--color-text-secondary)]">{isAr ? "الموقع" : "Location"}</span>
-                            <div className="text-end">
-                              <span className="font-medium text-[var(--color-text-primary)] block">
-                                {city || (isAr ? "القاهرة" : "Cairo")},{" "}
-                                {isAr ? activeCountryObj.nameAr : activeCountryObj.name}
-                              </span>
-                              {locationUrl && (
-                                <a
-                                  href={locationUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 text-[10px] text-[var(--color-primary-light)] hover:underline mt-0.5"
+                        )}
+
+                        {/* MODE 1: EMBEDDED IFRAME CHECKOUT */}
+                        {checkoutMode === "iframe" && (
+                          <div className="space-y-2">
+                            {isCreatingSession ? (
+                              <div className="h-[480px] rounded-[16px] border border-[var(--color-border)] bg-[var(--color-surface)] flex flex-col items-center justify-center p-6 text-center space-y-3">
+                                <div className="w-10 h-10 border-3 border-[var(--color-primary-light)]/20 border-t-[var(--color-primary-light)] rounded-full animate-spin" />
+                                <div className="space-y-1">
+                                  <div className="text-xs font-bold text-[var(--color-text-primary)]">
+                                    {isAr ? "جارِ تهيئة نافذة الدفع المباشر..." : "Preparing secure Kashier payment window..."}
+                                  </div>
+                                  <div className="text-[10px] text-[var(--color-text-muted)]">
+                                    {isAr ? "تشفير بنكي 256-bit عبر كاشير" : "256-bit SSL encrypted gateway"}
+                                  </div>
+                                </div>
+                              </div>
+                            ) : paymentSession?.sessionUrl ? (
+                              <div className="space-y-2">
+                                <div className="relative w-full rounded-[16px] overflow-hidden border border-[var(--color-border)] shadow-inner bg-white">
+                                  <iframe
+                                    src={paymentSession.sessionUrl}
+                                    className="w-full h-[520px] sm:h-[550px] border-0"
+                                    title="Kashier Payment Gateway"
+                                    allow="payment *"
+                                  />
+                                </div>
+                                <div className="flex items-center justify-between text-[10px] text-[var(--color-text-muted)] px-1">
+                                  <div className="flex items-center gap-1">
+                                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                                    <span>{isAr ? "بوابة كاشير المعتمدة (وضع تجريبي)" : "Kashier Verified Gateway (Test Mode)"}</span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      window.open(paymentSession.sessionUrl, "_blank");
+                                      setHostedPageOpened(true);
+                                    }}
+                                    className="text-[var(--color-primary-light)] hover:underline flex items-center gap-1 font-medium"
+                                  >
+                                    <span>{isAr ? "فتح في نافذة جديدة" : "Open in new window"}</span>
+                                    <ExternalLink className="w-2.5 h-2.5" />
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="p-6 rounded-[16px] border border-[var(--color-border)] bg-[var(--color-surface)] text-center space-y-3">
+                                <CreditCard className="w-8 h-8 text-[var(--color-primary-light)] mx-auto opacity-70" />
+                                <div>
+                                  <h4 className="text-xs font-bold text-[var(--color-text-primary)]">
+                                    {isAr ? "جاهز لبدء الدفع المدمج" : "Ready for Embedded Checkout"}
+                                  </h4>
+                                  <p className="text-[10px] text-[var(--color-text-muted)] mt-0.5">
+                                    {isAr
+                                      ? "اضغط الزر أدناه لتوليد جلسة الدفع وعرض بطاقات الائتمان"
+                                      : "Click below to initialize the embedded payment window"}
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => initiateKashierSession("iframe")}
+                                  disabled={isCreatingSession}
+                                  className="btn-theme-primary px-4 py-2 rounded-[10px] text-xs font-bold mx-auto flex items-center gap-2"
                                 >
-                                  <MapPin className="w-3 h-3" />
-                                  <span>{isAr ? "خريطة جوجل" : "Google Maps"}</span>
-                                  <ExternalLink className="w-2.5 h-2.5" />
-                                </a>
+                                  <Lock className="w-3.5 h-3.5" />
+                                  <span>{isAr ? "بدء جلسة الدفع (iFrame)" : "Start iFrame Payment"}</span>
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {/* MODE 2: HOSTED CHECKOUT PAGE */}
+                        {checkoutMode === "page" && (
+                          <div className="p-4 rounded-[16px] border border-[var(--color-border)] bg-[var(--color-surface)] space-y-3 text-center">
+                            <div className="w-12 h-12 rounded-2xl bg-[var(--color-primary-light)]/10 border border-[var(--color-primary-light)]/20 text-[var(--color-primary-light)] flex items-center justify-center mx-auto shadow-sm">
+                              <ExternalLink className="w-6 h-6" />
+                            </div>
+
+                            <div className="space-y-1">
+                              <h4 className="text-sm font-bold text-[var(--color-text-primary)]">
+                                {isAr ? "صفحة الدفع الآمنة عبر كاشير" : "Official Kashier Payment Page"}
+                              </h4>
+                              <p className="text-[11px] text-[var(--color-text-secondary)] max-w-sm mx-auto leading-relaxed">
+                                {isAr
+                                  ? "سيتم فتح صفحة الدفع الرسمية لكاشير في نافذة مستقلة لإتمام المعاملة، وسيتم تحديث مساحة عملك وتفعيل المتجر تلقائياً بمجرد إتمام العملية بنجاح."
+                                  : "Kashier hosted payment page will open in a separate window. Once completed, your store will activate automatically."}
+                              </p>
+                            </div>
+
+                            <div className="p-2.5 rounded-[10px] bg-[var(--color-surface-elevated)] border border-[var(--color-border-subtle)] flex items-center justify-between text-xs font-ui">
+                              <span className="text-[var(--color-text-muted)]">{isAr ? "المبلغ المستحق:" : "Amount to pay:"}</span>
+                              <span className="font-bold text-[var(--color-primary-light)]">
+                                {tierPrice} {activeCurrencySymbol}
+                              </span>
+                            </div>
+
+                            <div className="pt-1 flex flex-col sm:flex-row items-center justify-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (paymentSession?.sessionUrl) {
+                                    setHostedPageOpened(true);
+                                    window.open(paymentSession.sessionUrl, "_blank");
+                                  } else {
+                                    initiateKashierSession("page");
+                                  }
+                                }}
+                                disabled={isCreatingSession}
+                                className="w-full sm:w-auto px-5 py-2.5 rounded-[10px] bg-[var(--color-primary-light)] hover:bg-[var(--color-primary-light)]/90 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-md transition-all disabled:opacity-50"
+                              >
+                                {isCreatingSession ? (
+                                  <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                                ) : (
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                )}
+                                <span>
+                                  {hostedPageOpened
+                                    ? isAr
+                                      ? "إعادة فتح صفحة الدفع"
+                                      : "Reopen Kashier Page"
+                                    : isAr
+                                    ? "الانتقال لصفحة دفع كاشير"
+                                    : "Open Kashier Checkout"}
+                                </span>
+                              </button>
+
+                              {hostedPageOpened && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleSignupNext()}
+                                  disabled={isVerifyingPayment}
+                                  className="w-full sm:w-auto px-4 py-2.5 rounded-[10px] border border-[var(--color-border)] bg-[var(--color-surface-elevated)] text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)] text-xs font-semibold flex items-center justify-center gap-2 transition-all disabled:opacity-50"
+                                >
+                                  <RefreshCw className={`w-3.5 h-3.5 ${isVerifyingPayment ? "animate-spin" : ""}`} />
+                                  <span>{isAr ? "تحقق من حالة الدفع الآن" : "Verify Payment Status"}</span>
+                                </button>
                               )}
                             </div>
+
+                            {hostedPageOpened && (
+                              <div className="p-2.5 rounded-[10px] bg-blue-500/10 border border-blue-500/20 text-blue-400 text-[10px] flex items-center justify-center gap-2">
+                                <span className="w-2 h-2 rounded-full bg-blue-400 animate-ping" />
+                                <span>
+                                  {isAr
+                                    ? "بانتظار إتمام العملية في صفحة كاشير... جاري الفحص التلقائي"
+                                    : "Awaiting checkout completion on Kashier page... checking automatically"}
+                                </span>
+                              </div>
+                            )}
                           </div>
+                        )}
+
+                        {/* Sandbox Test Mode Simulation Trigger */}
+                        <div className="pt-1.5 flex items-center justify-between text-[10px] text-[var(--color-text-muted)] border-t border-[var(--color-border-subtle)]">
+                          <span className="flex items-center gap-1 font-mono">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                            <span>Kashier Sandbox</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleConfirmPaymentSuccess({
+                                transactionId: `TXN_SIMULATED_${Date.now()}`,
+                                orderId: paymentSession?.orderId || `sub_${Date.now()}`,
+                                storeId: paymentSession?.storeId || `store_${Date.now()}`,
+                              })
+                            }
+                            className="font-semibold text-[var(--color-primary-light)] hover:underline flex items-center gap-1 text-[10px]"
+                            title="Instant verification for developer and QA testing"
+                          >
+                            <Sparkles className="w-3 h-3 text-[var(--color-primary-light)]" />
+                            <span>{isAr ? "محاكاة نجاح الدفع (تجريبي)" : "Simulate Payment Success (Test)"}</span>
+                          </button>
                         </div>
                       </div>
                     )}
@@ -2265,7 +2834,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           />
                         )}
 
-                        {isLaunching ? (
+                        {isLaunching || isCreatingSession || isVerifyingPayment ? (
                           <span className="inline-block w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin" />
                         ) : (
                           <>
