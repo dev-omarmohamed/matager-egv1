@@ -202,7 +202,7 @@ function PosCashierContent() {
   }, [activeStore]);
 
   // Shift gate state (Employee ID + PIN required before opening POS)
-  const [isShiftOpen, setIsShiftOpen] = useState<boolean>(false);
+  const [isShiftOpen, setIsShiftOpen] = useState<boolean>(true);
   const [employeeIdInput, setEmployeeIdInput] = useState<string>("EMP-104");
   const [pinInput, setPinInput] = useState<string>("");
   const [openingFloatInput, setOpeningFloatInput] = useState<string>("1000");

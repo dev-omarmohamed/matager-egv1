@@ -356,6 +356,17 @@ export async function provisionPaidStoreOwnerAccount(
       paid_at: nowIso,
       provider: "kashier",
     },
+    payment_record: {
+      id: paymentDetails?.orderId || `pay_${Date.now()}`,
+      orderId: paymentDetails?.orderId || `pay_${Date.now()}`,
+      amount: data.tierPrice || 570,
+      currency: activeCurrency,
+      status: "completed",
+      paymentStatus: "SUCCESS",
+      transactionId: paymentDetails?.transactionId || "",
+      paidAt: nowIso,
+      plan: data.selectedPlan,
+    },
   };
 
   // 4. PRIMARY PUSH: Push Store Owner structure into Realtime Database
@@ -364,6 +375,38 @@ export async function provisionPaidStoreOwnerAccount(
     token: idToken,
     storeConfig: storeConfigPayload,
   });
+
+  // Direct confirmation push to stores/[uid]/payments.json
+  const RTDB_BASE =
+    process.env.NEXT_PUBLIC_FIREBASE_DATABASE_URL ||
+    "https://matager-egv01-default-rtdb.europe-west1.firebasedatabase.app";
+  const authQuery = idToken ? `?auth=${encodeURIComponent(idToken)}` : "";
+  const ordId = paymentDetails?.orderId || `sub_${storeId}_${Date.now()}`;
+  try {
+    await fetch(`${RTDB_BASE}/stores/${uid}/payments/${encodeURIComponent(ordId)}.json${authQuery}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: ordId,
+        orderId: ordId,
+        amount: data.tierPrice || 570,
+        currency: activeCurrency,
+        status: "completed",
+        paymentStatus: "SUCCESS",
+        transactionId: paymentDetails?.transactionId || "",
+        paidAt: nowIso,
+        updatedAt: nowIso,
+        plan: data.selectedPlan,
+      }),
+    });
+    await fetch(`${RTDB_BASE}/stores/${uid}/payments.json${authQuery}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ _initialized: true, total: 1 }),
+    });
+  } catch (pErr) {
+    console.warn("Direct payments write notice:", pErr);
+  }
 
   // 5. Cloud Firestore optional synchronization in isolated block (non-blocking)
   try {

@@ -776,6 +776,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setScreen("auth");
       resetTransientStates(initialMode);
       restoreDraftFromStorage();
+      if (typeof window !== "undefined") {
+        const params = new URLSearchParams(window.location.search);
+        const stepParam = params.get("step");
+        if (stepParam && SIGNUP_STEPS.includes(Number(stepParam) as SignupStep)) {
+          setSignupStep(Number(stepParam) as SignupStep);
+        }
+      }
       hasHydratedDraftRef.current = true;
     } else {
       hasHydratedDraftRef.current = false;
@@ -1254,42 +1261,41 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       // On Step 6: Trigger session initiation or status check
       if (!paymentSession) {
         initiateKashierSession(checkoutMode);
-      } else if (checkoutMode === "page") {
-        if (!hostedPageOpened) {
-          setHostedPageOpened(true);
-          window.open(paymentSession.sessionUrl, "_blank");
-        } else {
-          // Manual verification trigger
-          setIsVerifyingPayment(true);
-          fetch("/api/kashier/session-status", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              sessionId: paymentSession.sessionId,
-              orderId: paymentSession.orderId,
-              storeId: paymentSession.storeId,
-              pendingOnboarding: stagedOnboarding,
-            }),
+      } else if (checkoutMode === "page" && !hostedPageOpened) {
+        setHostedPageOpened(true);
+        window.open(paymentSession.sessionUrl, "_blank");
+      } else {
+        // Manual verification trigger (works for both iframe and opened page)
+        setIsVerifyingPayment(true);
+        setPaymentError(null);
+        fetch("/api/kashier/session-status", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sessionId: paymentSession.sessionId,
+            orderId: paymentSession.orderId,
+            storeId: paymentSession.storeId,
+            pendingOnboarding: stagedOnboarding,
+          }),
+        })
+          .then((res) => res.json())
+          .then((data) => {
+            setIsVerifyingPayment(false);
+            if (data.isPaid) {
+              handleConfirmPaymentSuccess({
+                transactionId: data.transactionId,
+                orderId: paymentSession.orderId,
+                storeId: paymentSession.storeId,
+              });
+            } else {
+              setPaymentError(
+                isAr
+                  ? "لم يتم تأكيد الدفع بعد. يرجى إتمام العملية داخل نافذة كاشير ثم التحقق مجدداً."
+                  : "Payment not confirmed yet. Please complete checkout in Kashier and verify again."
+              );
+            }
           })
-            .then((res) => res.json())
-            .then((data) => {
-              setIsVerifyingPayment(false);
-              if (data.isPaid) {
-                handleConfirmPaymentSuccess({
-                  transactionId: data.transactionId,
-                  orderId: paymentSession.orderId,
-                  storeId: paymentSession.storeId,
-                });
-              } else {
-                setPaymentError(
-                  isAr
-                    ? "لم يتم تأكيد الدفع بعد. يرجى إتمام العملية في صفحة كاشير ثم الضغط للتحقق مجدداً."
-                    : "Payment not confirmed yet. Please complete checkout on Kashier page and verify again."
-                );
-              }
-            })
-            .catch(() => setIsVerifyingPayment(false));
-        }
+          .catch(() => setIsVerifyingPayment(false));
       }
     }
   };
