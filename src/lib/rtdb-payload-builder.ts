@@ -179,8 +179,43 @@ export function buildStoreOwnerRTDBPayload(
     return acc + count;
   }, 0);
 
-  // 1. Subscription Record for this billing cycle (stored as individual record under subscription/<uid>/<subRecordId>)
+  // 1. Resolve payment reference and key
+  const rawOrderId =
+    rawInput.payment_record?.orderId ||
+    rawInput.payment_record?.id ||
+    `SUB-${Date.now()}`;
+
+  const cleanPaymentRef = rawOrderId
+    .replace(/^pay_/, "")
+    .replace(/^sub_/, "")
+    .replace(/[^a-zA-Z0-9_-]/g, "_");
+
+  const paymentKey = `pay_${cleanPaymentRef || Date.now()}`;
   const subRecordId = rawInput.subscription_record_id || "sub_1";
+  const transactionId =
+    rawInput.payment_record?.transactionId ||
+    `TXN_${Date.now()}`;
+
+  const paymentRecordItem = {
+    amount:
+      typeof rawInput.payment_record?.amount === "number"
+        ? rawInput.payment_record.amount
+        : Number(rawInput.payment_record?.amount) || tierPrice,
+    created_at: rawInput.payment_record?.paidAt || nowIso,
+    currency: rawInput.payment_record?.currency || currency,
+    customer_email: email,
+    customer_name: ownerName,
+    id: paymentKey,
+    order_id: rawOrderId,
+    plan_id: plan,
+    provider: "kashier",
+    purpose: "subscription",
+    status: "Paid",
+    store_id: storeId,
+    subscription_id: subRecordId,
+    transaction_id: transactionId,
+    uid: uid,
+  };
 
   const singleSubscriptionRecord = {
     created_at: nowIso,
@@ -188,6 +223,7 @@ export function buildStoreOwnerRTDBPayload(
     cycle_number: 1,
     end_date: rawInput.subscription?.end_date || thirtyDaysLater,
     id: subRecordId,
+    payment_id: paymentKey,
     payment_status: "Paid",
     plan_id: plan,
     price: tierPrice,
@@ -198,7 +234,7 @@ export function buildStoreOwnerRTDBPayload(
     volume_tier: expectedVolume,
   };
 
-  // Node map under subscription/<uid> containing each monthly record
+  // Node map under subscriptions/<uid> containing each monthly record
   const subscriptionNode: Record<string, any> = {
     [subRecordId]: singleSubscriptionRecord,
   };
@@ -237,36 +273,23 @@ export function buildStoreOwnerRTDBPayload(
       pos_count: totalPosCount,
       total: Object.keys(branchesMap).length,
     },
+    discounts: {
+      _initialized: true,
+    },
     orders: {
       _initialized: true,
       total: 0,
     },
-    payments: rawInput.payment_record
-      ? {
-          _initialized: true,
-          total: 1,
-          [rawInput.payment_record.id || rawInput.payment_record.orderId || "payment_1"]: {
-            id: rawInput.payment_record.id || rawInput.payment_record.orderId || "payment_1",
-            orderId: rawInput.payment_record.orderId || rawInput.payment_record.id || "payment_1",
-            amount: Number(rawInput.payment_record.amount) || tierPrice,
-            currency: rawInput.payment_record.currency || currency,
-            status: rawInput.payment_record.status || "completed",
-            paymentStatus: rawInput.payment_record.paymentStatus || "SUCCESS",
-            transactionId: rawInput.payment_record.transactionId || "",
-            paidAt: rawInput.payment_record.paidAt || nowIso,
-            updatedAt: rawInput.payment_record.paidAt || nowIso,
-            plan: rawInput.payment_record.plan || plan,
-            callbackParams: rawInput.payment_record.callbackParams || {},
-          },
-        }
-      : {
-          _initialized: true,
-          total: 0,
-        },
+    payments: {
+      _initialized: true,
+      total: 1,
+      [paymentKey]: paymentRecordItem,
+    },
     products: {
       _initialized: true,
       total: 0,
     },
+    storeconfig: storeConfigNode,
     subscription: {
       currency: singleSubscriptionRecord.currency,
       end_date: singleSubscriptionRecord.end_date,
@@ -276,7 +299,9 @@ export function buildStoreOwnerRTDBPayload(
       status: singleSubscriptionRecord.status,
       volume_tier: singleSubscriptionRecord.volume_tier,
     },
-    storeconfig: storeConfigNode,
+    team: {
+      _initialized: true,
+    },
   };
 
   // 4. Client Node under client/<uid>

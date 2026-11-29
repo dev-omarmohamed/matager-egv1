@@ -26,6 +26,9 @@ import {
   Lock,
   RefreshCw,
   ShieldCheck,
+  Edit2,
+  User,
+  Store,
 } from "lucide-react";
 import { prepareStoreOwnerAuth, provisionPaidStoreOwnerAccount } from "@/lib/firestore-service";
 import { activateSubscription } from "@/lib/kashier-service";
@@ -89,9 +92,9 @@ interface AuthModalProps {
 
 const LUXURY_EASE: [number, number, number, number] = [0.19, 1, 0.22, 1];
 const STEP_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
-const TOTAL_SIGNUP_STEPS = 6;
-type SignupStep = 1 | 2 | 3 | 4 | 5 | 6;
-const SIGNUP_STEPS: SignupStep[] = [1, 2, 3, 4, 5, 6];
+const TOTAL_SIGNUP_STEPS = 7;
+type SignupStep = 1 | 2 | 3 | 4 | 5 | 6 | 7;
+const SIGNUP_STEPS: SignupStep[] = [1, 2, 3, 4, 5, 6, 7];
 
 const SIGNUP_DRAFT_STORAGE_KEY = "matager_signup_draft_v1";
 
@@ -126,8 +129,9 @@ const NEXT_STEP_HINTS: Record<SignupStep, { en: string; ar: string }> = {
   2: { en: "Next: Category", ar: "التالي: التصنيف" },
   3: { en: "Next: Location", ar: "التالي: الموقع الجغرافي" },
   4: { en: "Next: Credentials", ar: "التالي: بيانات الحساب" },
-  5: { en: "Next: Review & launch", ar: "التالي: المراجعة والإطلاق" },
-  6: { en: "Pay & Launch your workspace", ar: "ادفع وأطلق مساحة عملك" },
+  5: { en: "Next: Review selections", ar: "التالي: مراجعة الاختيارات" },
+  6: { en: "Next: Pay & launch", ar: "التالي: الدفع وتفعيل المتجر" },
+  7: { en: "Pay & Launch your workspace", ar: "ادفع وأطلق مساحة عملك" },
 };
 
 const readSignupDraft = (): Partial<SignupDraft> | null => {
@@ -855,6 +859,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       }
       case 6:
         return true;
+      case 7:
+        return true;
       default:
         return false;
     }
@@ -897,7 +903,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         });
 
         const sId = `store_${uid}`;
-        const orderId = `sub_${sId}_${Date.now()}`;
+        const orderId = `SUB-${Date.now()}`;
         const numPrice =
           typeof tierPrice === "number"
             ? tierPrice
@@ -983,6 +989,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
         if (typeof window !== "undefined") {
           localStorage.setItem(
+            "matager_pending_onboarding",
+            JSON.stringify(pendingOnboardingData)
+          );
+          sessionStorage.setItem(
             "matager_pending_onboarding",
             JSON.stringify(pendingOnboardingData)
           );
@@ -1146,11 +1156,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     ]
   );
 
-  // Automatically initialize session on entering step 6
+  // Automatically initialize session on entering step 7
   useEffect(() => {
     if (
       isOpen &&
-      signupStep === 6 &&
+      signupStep === 7 &&
       !paymentSession &&
       !isCreatingSession &&
       !isSignupSuccess &&
@@ -1172,7 +1182,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   // Listen for window message from Kashier iframe or callback redirect
   useEffect(() => {
-    if (!isOpen || signupStep !== 6 || isSignupSuccess) return;
+    if (!isOpen || signupStep !== 7 || isSignupSuccess) return;
 
     const handleWindowMessage = (e: MessageEvent) => {
       const data = e.data;
@@ -1208,7 +1218,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   // Polling check for Kashier session status
   useEffect(() => {
-    if (!isOpen || signupStep !== 6 || isSignupSuccess || !paymentSession?.sessionId) return;
+    if (!isOpen || signupStep !== 7 || isSignupSuccess || !paymentSession?.sessionId) return;
 
     const interval = setInterval(async () => {
       try {
@@ -1446,7 +1456,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     isSignupStepValid() && !isLaunching && !isCreatingSession && !isVerifyingPayment;
   const stepProgressPercent = (signupStep / TOTAL_SIGNUP_STEPS) * 100;
   const nextStepLabel = (() => {
-    if (signupStep < 6) {
+    if (signupStep < 7) {
       return isAr ? NEXT_STEP_HINTS[signupStep].ar : NEXT_STEP_HINTS[signupStep].en;
     }
     if (isVerifyingPayment) {
@@ -1469,8 +1479,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           ? "التحقق من حالة الدفع"
           : "Verify Payment Status"
         : isAr
-          ? "الانتقال لصفحة كاشير"
-          : "Open Kashier Checkout";
+          ? "ادفع وأطلق مساحة عملك"
+          : "Pay & Launch Workspace";
     }
   })();
   const viewKey = `${screen}-${selectedRole}-${mode}-${signupStep}-${modalPricingMode}-${signinForgotMode}-${isSignupSuccess}`;
@@ -2489,12 +2499,230 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       </div>
                     )}
 
-                    {/* STEP 6: DUAL-MODE KASHIER CHECKOUT (IFRAME OR HOSTED PAGE) */}
+                    {/* STEP 6: REVIEW SELECTIONS */}
                     {signupStep === 6 && (
                       <div className="space-y-3">
                         <div>
                           <span className="text-[10px] font-ui text-[var(--color-text-muted)] tracking-wider font-bold block mb-0.5">
-                            {isAr ? "الخطوة 6: المراجعة وبوابة الدفع" : "Step 6: Review & Kashier Payment"}
+                            {isAr ? "الخطوة 6: مراجعة الاختيارات" : "Step 6: Review Selections"}
+                          </span>
+                          <h2 className="font-heading text-lg sm:text-xl font-normal text-[var(--color-text-primary)]">
+                            {isAr ? "راجع تفاصيل متجرك قبل الدفع" : "Review Store Details Before Payment"}
+                          </h2>
+                          <p className="text-[11px] text-[var(--color-text-muted)] mt-0.5">
+                            {isAr
+                              ? "تأكد من صحة بيانات الحساب والمتجر والباقة قبل إتمام الدفع وتفعيل مساحة العمل. يمكنك تعديل أي قسم بالضغط على تعديل."
+                              : "Verify your account, store, and subscription details before launching your workspace."}
+                          </p>
+                        </div>
+
+                        {/* Section 1: Account & Owner Details */}
+                        <div className="p-3 rounded-[14px] bg-[var(--color-surface-elevated)] border border-[var(--color-border)] space-y-2">
+                          <div className="flex items-center justify-between pb-1.5 border-b border-[var(--color-border-subtle)]">
+                            <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--color-text-primary)]">
+                              <User className="w-3.5 h-3.5 text-[var(--color-primary-light)]" />
+                              <span>{isAr ? "بيانات المالك والحساب" : "Account & Owner Details"}</span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setSignupStep(5)}
+                              className="text-[10px] font-bold text-[var(--color-primary-light)] hover:underline flex items-center gap-1 px-2 py-0.5 rounded-[6px] hover:bg-[var(--color-primary-light)]/10 transition-colors cursor-pointer"
+                            >
+                              <Edit2 className="w-2.5 h-2.5" />
+                              <span>{isAr ? "تعديل" : "Edit"}</span>
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2 text-[11px]">
+                            <div>
+                              <span className="block text-[10px] text-[var(--color-text-muted)]">{isAr ? "اسم المالك:" : "Owner Name:"}</span>
+                              <span className="font-semibold text-[var(--color-text-primary)] truncate block">{storeName || "—"}</span>
+                            </div>
+                            <div>
+                              <span className="block text-[10px] text-[var(--color-text-muted)]">{isAr ? "الاسم التجاري القانوني:" : "Legal Business Name:"}</span>
+                              <span className="font-semibold text-[var(--color-text-primary)] truncate block">{legalName || storeName || "—"}</span>
+                            </div>
+                            <div>
+                              <span className="block text-[10px] text-[var(--color-text-muted)]">{isAr ? "البريد الإلكتروني:" : "Email:"}</span>
+                              <span className="font-semibold text-[var(--color-text-primary)] truncate block" dir="ltr">{email || "—"}</span>
+                            </div>
+                            <div>
+                              <span className="block text-[10px] text-[var(--color-text-muted)]">{isAr ? "رقم الهاتف:" : "Phone:"}</span>
+                              <span className="font-semibold text-[var(--color-text-primary)] truncate block" dir="ltr">{phoneCountryCode} {phone}</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Section 2: Store Configuration */}
+                        <div className="p-3 rounded-[14px] bg-[var(--color-surface-elevated)] border border-[var(--color-border)] space-y-2">
+                          <div className="flex items-center justify-between pb-1.5 border-b border-[var(--color-border-subtle)]">
+                            <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--color-text-primary)]">
+                              <Store className="w-3.5 h-3.5 text-[var(--color-primary-light)]" />
+                              <span>{isAr ? "إعدادات المتجر" : "Store Configuration"}</span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setSignupStep(2)}
+                              className="text-[10px] font-bold text-[var(--color-primary-light)] hover:underline flex items-center gap-1 px-2 py-0.5 rounded-[6px] hover:bg-[var(--color-primary-light)]/10 transition-colors cursor-pointer"
+                            >
+                              <Edit2 className="w-2.5 h-2.5" />
+                              <span>{isAr ? "تعديل" : "Edit"}</span>
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2 text-[11px]">
+                            <div>
+                              <span className="block text-[10px] text-[var(--color-text-muted)]">{isAr ? "اسم المتجر:" : "Store Name:"}</span>
+                              <span className="font-semibold text-[var(--color-text-primary)] truncate block">{storeName}</span>
+                            </div>
+                            <div>
+                              <span className="block text-[10px] text-[var(--color-text-muted)]">{isAr ? "النطاق الفرعي:" : "Subdomain:"}</span>
+                              <span className="font-mono text-[10px] font-bold text-[var(--color-primary-light)] truncate block" dir="ltr">
+                                {formatStoreSlug(storeName)}.matager.com
+                              </span>
+                            </div>
+                            <div>
+                              <span className="block text-[10px] text-[var(--color-text-muted)]">{isAr ? "التصنيف والنشاط:" : "Category:"}</span>
+                              <span className="font-semibold text-[var(--color-text-primary)] truncate block capitalize">
+                                {isAr ? (CATEGORY_LABELS[category]?.ar || category) : (CATEGORY_LABELS[category]?.en || category)}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="block text-[10px] text-[var(--color-text-muted)]">{isAr ? "قناة البيع والعملة:" : "Sales Channel & Currency:"}</span>
+                              <span className="font-semibold text-[var(--color-text-primary)] truncate block">
+                                {modalPricingMode === "pos_only"
+                                  ? (isAr ? "نقاط بيع وإدارة فقط" : "POS & Admin Only")
+                                  : catalogPosCount > 0
+                                    ? (isAr ? "متجر هجين + نقاط بيع" : "Hybrid Online & POS")
+                                    : (isAr ? "متجر إلكتروني فقط" : "Online Store")}{" "}
+                                • <span className="text-[var(--color-primary-light)] font-bold">{activeCountryObj.currency || "EGP"}</span>
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Section 3: Branch & POS Setup */}
+                        <div className="p-3 rounded-[14px] bg-[var(--color-surface-elevated)] border border-[var(--color-border)] space-y-2">
+                          <div className="flex items-center justify-between pb-1.5 border-b border-[var(--color-border-subtle)]">
+                            <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--color-text-primary)]">
+                              <MapPin className="w-3.5 h-3.5 text-[var(--color-primary-light)]" />
+                              <span>{isAr ? "الفرع الرئيسي وأنظمة الكاشير" : "Branch & POS Setup"}</span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setSignupStep(4)}
+                              className="text-[10px] font-bold text-[var(--color-primary-light)] hover:underline flex items-center gap-1 px-2 py-0.5 rounded-[6px] hover:bg-[var(--color-primary-light)]/10 transition-colors cursor-pointer"
+                            >
+                              <Edit2 className="w-2.5 h-2.5" />
+                              <span>{isAr ? "تعديل" : "Edit"}</span>
+                            </button>
+                          </div>
+
+                          <div className="space-y-1.5 text-[11px]">
+                            <div className="flex justify-between items-start gap-2">
+                              <span className="text-[10px] text-[var(--color-text-muted)] shrink-0">{isAr ? "عنوان الفرع الرئيسي:" : "Flagship Address:"}</span>
+                              <span className="font-semibold text-[var(--color-text-primary)] text-end truncate">
+                                {address ? `${address}, ` : ""}{city}, {country}
+                              </span>
+                            </div>
+
+                            {locationUrl && (
+                              <div className="flex justify-between items-center gap-2">
+                                <span className="text-[10px] text-[var(--color-text-muted)] shrink-0">{isAr ? "رابط خرائط جوجل:" : "Google Maps Link:"}</span>
+                                <a
+                                  href={locationUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-[10px] font-semibold text-[var(--color-primary-light)] hover:underline inline-flex items-center gap-1 truncate max-w-[200px]"
+                                >
+                                  <span>{isAr ? "عرض الإحداثيات على الخريطة" : "View on Google Maps"}</span>
+                                  <ExternalLink className="w-2.5 h-2.5 shrink-0" />
+                                </a>
+                              </div>
+                            )}
+
+                            <div className="flex justify-between items-center gap-2 pt-1 border-t border-[var(--color-border-subtle)]">
+                              <span className="text-[10px] text-[var(--color-text-muted)]">{isAr ? "أجهزة نقاط البيع (POS):" : "POS Terminals Count:"}</span>
+                              <span className="font-bold text-[var(--color-text-primary)]">
+                                {(modalPricingMode === "pos_only" ? posOnlyPosCount : catalogPosCount) > 0
+                                  ? `${modalPricingMode === "pos_only" ? posOnlyPosCount : catalogPosCount} ${isAr ? "نقاط بيع" : "terminals"}`
+                                  : (isAr ? "1 نقطة بيع متضمنة" : "1 POS Terminal included")}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Section 4: Subscription & Pricing */}
+                        <div className="p-3 rounded-[14px] bg-[var(--color-surface-elevated)] border border-[var(--color-border)] space-y-2">
+                          <div className="flex items-center justify-between pb-1.5 border-b border-[var(--color-border-subtle)]">
+                            <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--color-text-primary)]">
+                              <Sparkles className="w-3.5 h-3.5 text-[var(--color-primary-light)]" />
+                              <span>{isAr ? "الاشتراك والتسعير" : "Subscription & Pricing"}</span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setSignupStep(1)}
+                              className="text-[10px] font-bold text-[var(--color-primary-light)] hover:underline flex items-center gap-1 px-2 py-0.5 rounded-[6px] hover:bg-[var(--color-primary-light)]/10 transition-colors cursor-pointer"
+                            >
+                              <Edit2 className="w-2.5 h-2.5" />
+                              <span>{isAr ? "تعديل" : "Edit"}</span>
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2 text-[11px]">
+                            <div>
+                              <span className="block text-[10px] text-[var(--color-text-muted)]">{isAr ? "الباقة المختارة:" : "Selected Plan:"}</span>
+                              <span className="font-semibold text-[var(--color-text-primary)] capitalize block">
+                                {currentSelectedPlan.name} ({selectedPlan})
+                              </span>
+                            </div>
+                            <div>
+                              <span className="block text-[10px] text-[var(--color-text-muted)]">{isAr ? "نطاق المنتجات:" : "Volume Tier:"}</span>
+                              <span className="font-semibold text-[var(--color-text-primary)] block">
+                                {modalPricingMode === "pos_only" ? (isAr ? "كاشير وإدارة" : "POS Only") : expectedVolume}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="p-2.5 rounded-[10px] bg-[var(--color-surface)] border border-[var(--color-border-subtle)] flex items-center justify-between mt-1">
+                            <div>
+                              <span className="block text-[10px] text-[var(--color-text-muted)] font-medium">
+                                {isAr ? "المبلغ المستحق للدفع (الخطوة 7):" : "Payable Amount (Step 7):"}
+                              </span>
+                              <span className="text-[10px] text-[var(--color-text-secondary)]">
+                                {modalBilling === "yearly"
+                                  ? (isAr ? "دورة اشتراك سنوية (خصم 10%)" : "Annual cycle (-10% discount)")
+                                  : (isAr ? "دورة اشتراك شهرية (30 يوم)" : "Monthly billing (30 days)")}
+                              </span>
+                            </div>
+                            <div className="text-end">
+                              <span className="text-base font-bold text-[var(--color-primary-light)] font-ui">
+                                {tierPrice} {activeCurrencySymbol}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Primary Action Button: Proceed to Payment */}
+                        <div className="pt-1">
+                          <button
+                            type="button"
+                            onClick={() => setSignupStep(7)}
+                            className="w-full py-2.5 px-4 rounded-[12px] bg-[var(--color-primary-light)] hover:opacity-95 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-md transition-all cursor-pointer"
+                          >
+                            <span>{isAr ? "التقدم للدفع وتفعيل المتجر (الخطوة 7)" : "Proceed to Payment (Step 7)"}</span>
+                            <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* STEP 7: DUAL-MODE KASHIER CHECKOUT (IFRAME OR HOSTED PAGE) */}
+                    {signupStep === 7 && (
+                      <div className="space-y-3">
+                        <div>
+                          <span className="text-[10px] font-ui text-[var(--color-text-muted)] tracking-wider font-bold block mb-0.5">
+                            {isAr ? "الخطوة 7: الدفع وتفعيل مساحة العمل" : "Step 7: Pay & Launch Workspace"}
                           </span>
                           <h2 className="font-heading text-lg sm:text-xl font-normal text-[var(--color-text-primary)]">
                             {isAr ? "إتمام الاشتراك وتفعيل مساحة العمل" : "Pay & Launch your workspace"}
@@ -2743,8 +2971,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                                       ? "إعادة فتح صفحة الدفع"
                                       : "Reopen Kashier Page"
                                     : isAr
-                                    ? "الانتقال لصفحة دفع كاشير"
-                                    : "Open Kashier Checkout"}
+                                    ? "ادفع وأطلق مساحة عملك"
+                                    : "Pay & Launch Your Workspace"}
                                 </span>
                               </button>
 

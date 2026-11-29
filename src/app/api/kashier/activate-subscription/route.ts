@@ -114,22 +114,31 @@ export async function POST(req: Request) {
 
         // Add subscription payment data directly to stores/[hisuid]/payments.json
         if (orderId) {
+          const cleanRef = orderId
+            .replace(/^pay_/, "")
+            .replace(/^sub_/, "")
+            .replace(/[^a-zA-Z0-9_-]/g, "_");
+          const paymentKey = `pay_${cleanRef || Date.now()}`;
+
           const paymentRecord = {
-            id: orderId,
-            orderId,
             amount: onboardingData.tierPrice || 570,
-            currency: onboardingData.currency || "EGP",
-            status: "completed",
-            paymentStatus: "SUCCESS",
-            transactionId: resolvedTxn,
-            paidAt,
-            updatedAt: paidAt,
-            plan: onboardingData.selectedPlan || onboardingData.planId || "pro",
-            callbackParams: callbackParams || {},
             created_at: paidAt,
+            currency: onboardingData.currency || "EGP",
+            customer_email: onboardingData.email || "",
+            customer_name: onboardingData.ownerName || onboardingData.storeName || "",
+            id: paymentKey,
+            order_id: orderId,
+            plan_id: onboardingData.selectedPlan || onboardingData.planId || "pro",
+            provider: "kashier",
+            purpose: "subscription",
+            status: "Paid",
+            store_id: resolvedStoreId,
+            subscription_id: subRecordId || "sub_1",
+            transaction_id: resolvedTxn,
+            uid: uid,
           };
 
-          await fetch(`${RTDB_BASE}/stores/${uid}/payments/${encodeURIComponent(orderId)}.json${authQuery}`, {
+          await fetch(`${RTDB_BASE}/stores/${uid}/payments/${encodeURIComponent(paymentKey)}.json${authQuery}`, {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(paymentRecord),

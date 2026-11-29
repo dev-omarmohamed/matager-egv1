@@ -48,7 +48,9 @@ function PaymentCallbackContent() {
 
       if (typeof window !== "undefined") {
         try {
-          const rawOnboarding = localStorage.getItem("matager_pending_onboarding");
+          const rawOnboarding =
+            localStorage.getItem("matager_pending_onboarding") ||
+            sessionStorage.getItem("matager_pending_onboarding");
           if (rawOnboarding) {
             pendingOnboarding = JSON.parse(rawOnboarding);
             if (!resolvedStoreId && pendingOnboarding.storeId) {
@@ -59,11 +61,13 @@ function PaymentCallbackContent() {
             }
           }
         } catch (e) {
-          console.warn("Could not parse pending onboarding from localStorage:", e);
+          console.warn("Could not parse pending onboarding from storage:", e);
         }
 
         try {
-          const raw = localStorage.getItem("matager_pending_subscription");
+          const raw =
+            localStorage.getItem("matager_pending_subscription") ||
+            sessionStorage.getItem("matager_pending_subscription");
           if (raw) {
             pendingData = JSON.parse(raw);
             if (!resolvedStoreId && pendingData.storeId) {
@@ -74,7 +78,7 @@ function PaymentCallbackContent() {
             }
           }
         } catch (e) {
-          console.warn("Could not parse pending subscription from localStorage:", e);
+          console.warn("Could not parse pending subscription from storage:", e);
         }
       }
 
@@ -122,11 +126,15 @@ function PaymentCallbackContent() {
 
           // 4. Provision store into Realtime Database ONLY NOW after payment is verified
           if (pendingOnboarding) {
-            await provisionPaidStoreOwnerAccount(pendingOnboarding, {
+            const provisioned = await provisionPaidStoreOwnerAccount(pendingOnboarding, {
               transactionId: resolvedTxn,
               orderId: resolvedOrderId,
               paidAt: nowIso,
             }).catch(console.warn);
+
+            if (provisioned?.store?.id) {
+              resolvedStoreId = provisioned.store.id;
+            }
           }
 
           // 5. Update RTDB subscription & payment records
@@ -159,7 +167,9 @@ function PaymentCallbackContent() {
               localStorage.setItem("matager_user_role", "merchant");
             }
             localStorage.removeItem("matager_pending_onboarding");
+            sessionStorage.removeItem("matager_pending_onboarding");
             localStorage.removeItem("matager_pending_subscription");
+            sessionStorage.removeItem("matager_pending_subscription");
 
             // If loaded inside an iframe, notify parent window immediately
             if (window.parent && window.parent !== window) {

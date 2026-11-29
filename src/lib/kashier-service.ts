@@ -190,11 +190,18 @@ export async function activateSubscription(
   const subRecordId = orderId || "sub_1";
 
   if (db && uid) {
+    const cleanRef = (orderId || "")
+      .replace(/^pay_/, "")
+      .replace(/^sub_/, "")
+      .replace(/[^a-zA-Z0-9_-]/g, "_");
+    const paymentKey = `pay_${cleanRef || Date.now()}`;
+
     const subUpdates: Record<string, any> = {
       id: subRecordId,
       cycle_number: 1,
       status: "Active",
       payment_status: "Paid",
+      payment_id: paymentKey,
       paid_at: now,
       paidAt: now,
       updatedAt: now,
@@ -212,26 +219,29 @@ export async function activateSubscription(
     };
 
     const paymentData: Record<string, any> = {
-      id: orderId || `pay_${Date.now()}`,
-      orderId: orderId || `pay_${Date.now()}`,
       amount: Number(paymentDetails.amount) || 570,
-      currency: paymentDetails.currency || "EGP",
-      status: "completed",
-      paymentStatus: "SUCCESS",
-      transactionId: paymentDetails.transactionId || "",
-      paidAt: now,
-      updatedAt: now,
-      callbackParams: paymentDetails.callbackParams || {},
       created_at: now,
-      plan: paymentDetails.planId || "pro",
+      currency: paymentDetails.currency || "EGP",
+      customer_email: "",
+      customer_name: "",
+      id: paymentKey,
+      order_id: orderId || `SUB-${Date.now()}`,
+      plan_id: paymentDetails.planId || "pro",
+      provider: "kashier",
+      purpose: "subscription",
+      status: "Paid",
+      store_id: storeId.startsWith("store_") ? storeId : `store_${uid}`,
+      subscription_id: subRecordId,
+      transaction_id: paymentDetails.transactionId || "",
+      uid,
     };
 
     const promises: Promise<any>[] = [
       // 1. Add to his record in subscriptions/<uid>/<subRecordId>
       set(ref(db, `subscriptions/${uid}/${subRecordId}`), subUpdates),
 
-      // 2. Add subscription payment data to stores/<uid>/payments/<orderId>.json
-      set(ref(db, `stores/${uid}/payments/${orderId || paymentData.id}`), paymentData),
+      // 2. Add subscription payment data to stores/<uid>/payments/<paymentKey>.json
+      set(ref(db, `stores/${uid}/payments/${paymentKey}`), paymentData),
       update(ref(db, `stores/${uid}/payments`), { _initialized: true, total: 1 }),
 
       // 3. Update active subscription node under stores/<uid>/subscription

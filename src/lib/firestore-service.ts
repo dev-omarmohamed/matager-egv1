@@ -268,12 +268,50 @@ export async function prepareStoreOwnerAuth(input: {
  * This is invoked ONLY AFTER payment is confirmed via Kashier checkout.
  */
 export async function provisionPaidStoreOwnerAccount(
-  data: OnboardingData & { uid: string; idToken?: string },
+  data: OnboardingData & { uid?: string; idToken?: string; password?: string },
   paymentDetails?: { transactionId?: string; orderId?: string; paidAt?: string }
 ): Promise<{ user: User; store: Store }> {
-  const uid = data.uid;
-  const idToken = data.idToken || "";
+  let uid = data.uid || "";
+  let idToken = data.idToken || "";
   const userEmail = data.email.trim();
+  const password = data.password || "";
+
+  // 0. Ensure Firebase Auth user exists with a dynamic uid
+  if ((!uid || uid.startsWith("owner_") || uid.startsWith("temp_")) && userEmail) {
+    try {
+      if (password && password.length >= 6) {
+        try {
+          const cred = await createUserWithEmailAndPassword(auth, userEmail, password);
+          uid = cred.user.uid;
+          idToken = await cred.user.getIdToken(true).catch(() => "");
+        } catch (authErr: any) {
+          if (authErr?.code === "auth/email-already-in-use") {
+            try {
+              const signinCred = await signInWithEmailAndPassword(auth, userEmail, password);
+              uid = signinCred.user.uid;
+              idToken = await signinCred.user.getIdToken(true).catch(() => "");
+            } catch {
+              // Sign in error fallback
+            }
+          }
+        }
+      }
+      if (!uid) {
+        const anon = await signInAnonymously(auth).catch(() => null);
+        if (anon) {
+          uid = anon.user.uid;
+          idToken = await anon.user.getIdToken(true).catch(() => "");
+        }
+      }
+    } catch (e) {
+      console.warn("Auth initialization in provisionPaidStoreOwnerAccount warning:", e);
+    }
+  }
+
+  if (!uid) {
+    uid = `owner_${Date.now()}`;
+  }
+
   const nowIso = paymentDetails?.paidAt || new Date().toISOString();
   const storeId = `store_${uid}`;
   const slug = data.storeName
@@ -282,6 +320,14 @@ export async function provisionPaidStoreOwnerAccount(
     .replace(/^-|-$/g, "") || "store";
 
   const activeCurrency = data.currency || (data.country === "Saudi Arabia" ? "SAR" : data.country === "United Arab Emirates" ? "AED" : "EGP");
+
+  const ordId = paymentDetails?.orderId || `SUB-${Date.now()}`;
+  const cleanRef = ordId
+    .replace(/^pay_/, "")
+    .replace(/^sub_/, "")
+    .replace(/[^a-zA-Z0-9_-]/g, "_");
+  const paymentKey = `pay_${cleanRef || Date.now()}`;
+  const transactionId = paymentDetails?.transactionId || `TXN_${Date.now()}`;
 
   // 1. Create User record
   const userRecord: User = {
@@ -351,19 +397,19 @@ export async function provisionPaidStoreOwnerAccount(
       status: "Active",
       start_date: nowIso,
       end_date: new Date(Date.now() + 30 * 86400000).toISOString(),
-      order_id: paymentDetails?.orderId || "",
-      transaction_id: paymentDetails?.transactionId || "",
+      order_id: ordId,
+      transaction_id: transactionId,
       paid_at: nowIso,
       provider: "kashier",
     },
     payment_record: {
-      id: paymentDetails?.orderId || `pay_${Date.now()}`,
-      orderId: paymentDetails?.orderId || `pay_${Date.now()}`,
+      id: paymentKey,
+      orderId: ordId,
       amount: data.tierPrice || 570,
       currency: activeCurrency,
-      status: "completed",
+      status: "Paid",
       paymentStatus: "SUCCESS",
-      transactionId: paymentDetails?.transactionId || "",
+      transactionId: transactionId,
       paidAt: nowIso,
       plan: data.selectedPlan,
     },
@@ -381,23 +427,29 @@ export async function provisionPaidStoreOwnerAccount(
     process.env.NEXT_PUBLIC_FIREBASE_DATABASE_URL ||
     "https://matager-egv01-default-rtdb.europe-west1.firebasedatabase.app";
   const authQuery = idToken ? `?auth=${encodeURIComponent(idToken)}` : "";
-  const ordId = paymentDetails?.orderId || `sub_${storeId}_${Date.now()}`;
   try {
-    await fetch(`${RTDB_BASE}/stores/${uid}/payments/${encodeURIComponent(ordId)}.json${authQuery}`, {
+    const paymentItemData = {
+      amount: data.tierPrice || 570,
+      created_at: nowIso,
+      currency: activeCurrency,
+      customer_email: userEmail,
+      customer_name: data.storeName,
+      id: paymentKey,
+      order_id: ordId,
+      plan_id: data.selectedPlan,
+      provider: "kashier",
+      purpose: "subscription",
+      status: "Paid",
+      store_id: storeId,
+      subscription_id: "sub_1",
+      transaction_id: transactionId,
+      uid: uid,
+    };
+
+    await fetch(`${RTDB_BASE}/stores/${uid}/payments/${encodeURIComponent(paymentKey)}.json${authQuery}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        id: ordId,
-        orderId: ordId,
-        amount: data.tierPrice || 570,
-        currency: activeCurrency,
-        status: "completed",
-        paymentStatus: "SUCCESS",
-        transactionId: paymentDetails?.transactionId || "",
-        paidAt: nowIso,
-        updatedAt: nowIso,
-        plan: data.selectedPlan,
-      }),
+      body: JSON.stringify(paymentItemData),
     });
     await fetch(`${RTDB_BASE}/stores/${uid}/payments.json${authQuery}`, {
       method: "PATCH",
