@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { useLanguage } from "@/i18n";
@@ -13,25 +13,30 @@ import {
   ChevronDown,
   Check,
   CheckCircle2,
+  Store,
+  Layers,
+  Monitor,
+  Building,
+  MapPin,
+  Mail,
+  Phone,
+  ShieldCheck,
+  CreditCard,
+  Rocket,
+  Lock,
   Clock,
   Eye,
   EyeOff,
   Sparkles,
+  Info,
+  ChevronRight,
   ExternalLink,
+  User,
   Plus,
   Minus,
-  AlertCircle,
-  MapPin,
-  CreditCard,
-  Lock,
-  RefreshCw,
-  ShieldCheck,
-  Edit2,
-  User,
-  Store,
 } from "lucide-react";
-import { prepareStoreOwnerAuth, provisionPaidStoreOwnerAccount } from "@/lib/firestore-service";
-import { activateSubscription } from "@/lib/kashier-service";
+import { APP_ROUTES } from "@/config/routes";
+import { setupStoreOwnerAccount } from "@/lib/firestore-service";
 import { auth } from "@/lib/firebase";
 import { signInWithEmailAndPassword, sendPasswordResetEmail } from "firebase/auth";
 import { useDashboardLanguage } from "@/lib/i18n";
@@ -49,7 +54,10 @@ import {
 } from "@/lib/arab-countries";
 import {
   PRICING_PLANS,
+  POS_ONLY_PLAN,
+  calculatePlanTotal,
   POS_ONLY_TERMINAL_PRICE,
+  YEARLY_DISCOUNT,
   type PlanDefinition,
 } from "@/lib/pricing-calculator";
 
@@ -92,76 +100,6 @@ interface AuthModalProps {
 
 const LUXURY_EASE: [number, number, number, number] = [0.19, 1, 0.22, 1];
 const STEP_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
-const TOTAL_SIGNUP_STEPS = 7;
-type SignupStep = 1 | 2 | 3 | 4 | 5 | 6 | 7;
-const SIGNUP_STEPS: SignupStep[] = [1, 2, 3, 4, 5, 6, 7];
-
-const SIGNUP_DRAFT_STORAGE_KEY = "matager_signup_draft_v1";
-
-interface SignupDraft {
-  signupStep: SignupStep;
-  modalPricingMode: "catalog" | "pos_only";
-  catalogPosCount: number;
-  posOnlyPosCount: number;
-  modalBilling: "monthly" | "yearly";
-  activeSliderIndex: number;
-  selectedVolumeTier: string;
-  expectedVolume: string;
-  salesChannel: "hybrid" | "online" | "pos";
-  selectedPlan: "starter" | "pro" | "enterprise";
-  storeName: string;
-  legalName: string;
-  category: StoreCategory;
-  country: string;
-  currency: string;
-  city: string;
-  address: string;
-  locationUrl: string | null;
-  locationStatus: string | null;
-  email: string;
-  phone: string;
-  phoneCountryCode: string;
-  signupPassword: string;
-}
-
-const NEXT_STEP_HINTS: Record<SignupStep, { en: string; ar: string }> = {
-  1: { en: "Next: Business details", ar: "التالي: بيانات النشاط" },
-  2: { en: "Next: Category", ar: "التالي: التصنيف" },
-  3: { en: "Next: Location", ar: "التالي: الموقع الجغرافي" },
-  4: { en: "Next: Credentials", ar: "التالي: بيانات الحساب" },
-  5: { en: "Next: Review selections", ar: "التالي: مراجعة الاختيارات" },
-  6: { en: "Next: Pay & launch", ar: "التالي: الدفع وتفعيل المتجر" },
-  7: { en: "Pay & Launch your workspace", ar: "ادفع وأطلق مساحة عملك" },
-};
-
-const readSignupDraft = (): Partial<SignupDraft> | null => {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = window.localStorage.getItem(SIGNUP_DRAFT_STORAGE_KEY);
-    if (!raw) return null;
-    return JSON.parse(raw) as Partial<SignupDraft>;
-  } catch {
-    return null;
-  }
-};
-
-const writeSignupDraft = (draft: SignupDraft) => {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(SIGNUP_DRAFT_STORAGE_KEY, JSON.stringify(draft));
-  } catch {
-    // Ignore storage quota errors
-  }
-};
-
-const clearSignupDraft = () => {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.removeItem(SIGNUP_DRAFT_STORAGE_KEY);
-  } catch {
-    // Ignore storage errors
-  }
-};
 
 export const AuthModal: React.FC<AuthModalProps> = ({
   isOpen,
@@ -190,12 +128,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const modalRef = useRef<HTMLDivElement>(null);
   const contentBodyRef = useRef<HTMLDivElement>(null);
   const previouslyFocusedElement = useRef<HTMLElement | null>(null);
-  const hasHydratedDraftRef = useRef<boolean>(false);
 
   const [contentHeight, setContentHeight] = useState<number | "auto">("auto");
   const [isHeightAnimating, setIsHeightAnimating] = useState(false);
 
-  const [signupStep, setSignupStep] = useState<SignupStep>(1);
+  const [signupStep, setSignupStep] = useState<1 | 2 | 3 | 4 | 5 | 6>(1);
 
   const [modalPricingMode, setModalPricingMode] = useState<"catalog" | "pos_only">("catalog");
   const [catalogPosCount, setCatalogPosCount] = useState<number>(0);
@@ -234,24 +171,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [passwordNotice, setPasswordNotice] = useState<string | null>(null);
 
   const [isLaunching, setIsLaunching] = useState(false);
-  const [signupLaunchError, setSignupLaunchError] = useState<string | null>(null);
-
-  // Step 6: Kashier Payment & Dual-mode Checkout states
-  const [checkoutMode, setCheckoutMode] = useState<"iframe" | "page">("iframe");
-  const [paymentSession, setPaymentSession] = useState<{
-    sessionId: string;
-    sessionUrl: string;
-    orderId: string;
-    storeId: string;
-    amount: number;
-    currency: string;
-  } | null>(null);
-  const [isCreatingSession, setIsCreatingSession] = useState(false);
-  const [isVerifyingPayment, setIsVerifyingPayment] = useState(false);
-  const [paymentError, setPaymentError] = useState<string | null>(null);
-  const [stagedOnboarding, setStagedOnboarding] = useState<any>(null);
-  const [hostedPageOpened, setHostedPageOpened] = useState(false);
-  const hasConfirmedPaymentRef = useRef(false);
 
   const [signinForgotMode, setSigninForgotMode] = useState(false);
   const [signinError, setSigninError] = useState<string | null>(null);
@@ -275,112 +194,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [rememberDevice, setRememberDevice] = useState(true);
 
-  const restoreDraftFromStorage = useCallback(() => {
-    const draft = readSignupDraft();
-    if (!draft) return;
-
-    if (draft.signupStep && SIGNUP_STEPS.includes(draft.signupStep as SignupStep)) {
-      setSignupStep(draft.signupStep as SignupStep);
-    }
-    if (draft.modalPricingMode === "catalog" || draft.modalPricingMode === "pos_only") {
-      setModalPricingMode(draft.modalPricingMode);
-    }
-    if (typeof draft.catalogPosCount === "number") {
-      setCatalogPosCount(draft.catalogPosCount);
-    }
-    if (typeof draft.posOnlyPosCount === "number") {
-      setPosOnlyPosCount(draft.posOnlyPosCount);
-    }
-    if (draft.modalBilling === "monthly" || draft.modalBilling === "yearly") {
-      setModalBilling(draft.modalBilling);
-    }
-    if (typeof draft.activeSliderIndex === "number") {
-      const bounded = Math.max(0, Math.min(PRICING_PLANS.length - 1, draft.activeSliderIndex));
-      setActiveSliderIndex(bounded);
-    }
-    if (typeof draft.selectedVolumeTier === "string") {
-      setSelectedVolumeTier(draft.selectedVolumeTier);
-    }
-    if (typeof draft.expectedVolume === "string") {
-      setExpectedVolume(draft.expectedVolume);
-    }
-    if (draft.salesChannel === "hybrid" || draft.salesChannel === "online" || draft.salesChannel === "pos") {
-      setSalesChannel(draft.salesChannel);
-    }
-    if (draft.selectedPlan === "starter" || draft.selectedPlan === "pro" || draft.selectedPlan === "enterprise") {
-      setSelectedPlan(draft.selectedPlan);
-    }
-    if (typeof draft.storeName === "string") setStoreName(draft.storeName);
-    if (typeof draft.legalName === "string") setLegalName(draft.legalName);
-    if (typeof draft.category === "string") setCategory(draft.category);
-    if (typeof draft.country === "string") setCountry(draft.country);
-    if (typeof draft.currency === "string") setCurrency(draft.currency);
-    if (typeof draft.city === "string") setCity(draft.city);
-    if (typeof draft.address === "string") setAddress(draft.address);
-    if (draft.locationUrl !== undefined) setLocationUrl(draft.locationUrl);
-    if (draft.locationStatus !== undefined) setLocationStatus(draft.locationStatus);
-    if (typeof draft.email === "string") setEmail(draft.email);
-    if (typeof draft.phone === "string") setPhone(draft.phone);
-    if (typeof draft.phoneCountryCode === "string") setPhoneCountryCode(draft.phoneCountryCode);
-    if (typeof draft.signupPassword === "string") setSignupPassword(draft.signupPassword);
-  }, []);
-
-  // Persist entered signup fields so accidental modal closure never loses user progress
-  useEffect(() => {
-    if (!isOpen || !hasHydratedDraftRef.current || isSignupSuccess) return;
-    writeSignupDraft({
-      signupStep,
-      modalPricingMode,
-      catalogPosCount,
-      posOnlyPosCount,
-      modalBilling,
-      activeSliderIndex,
-      selectedVolumeTier,
-      expectedVolume,
-      salesChannel,
-      selectedPlan,
-      storeName,
-      legalName,
-      category,
-      country,
-      currency,
-      city,
-      address,
-      locationUrl,
-      locationStatus,
-      email,
-      phone,
-      phoneCountryCode,
-      signupPassword,
-    });
-  }, [
-    isOpen,
-    isSignupSuccess,
-    signupStep,
-    modalPricingMode,
-    catalogPosCount,
-    posOnlyPosCount,
-    modalBilling,
-    activeSliderIndex,
-    selectedVolumeTier,
-    expectedVolume,
-    salesChannel,
-    selectedPlan,
-    storeName,
-    legalName,
-    category,
-    country,
-    currency,
-    city,
-    address,
-    locationUrl,
-    locationStatus,
-    email,
-    phone,
-    phoneCountryCode,
-    signupPassword,
-  ]);
-
+  // Measure dynamic body height smoothly with ResizeObserver
   useEffect(() => {
     if (!isOpen) return;
     const el = contentBodyRef.current;
@@ -436,6 +250,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     return () => clearTimeout(timer);
   }, [isHeightAnimating, contentHeight]);
 
+  // Dynamic Pricing Calculation
   const calculateCurrentPrice = () => {
     const isYearly = modalBilling === "yearly";
     if (modalPricingMode === "pos_only") {
@@ -471,13 +286,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setActiveSliderIndex(bounded);
     const plan = PRICING_PLANS[bounded];
     setSelectedVolumeTier(plan.id);
-    setSelectedPlan(
-      plan.id === "tier_5"
-        ? "enterprise"
-        : plan.id === "tier_3" || plan.id === "tier_4"
-          ? "pro"
-          : "starter"
-    );
+    setSelectedPlan(plan.id === "tier_5" ? "enterprise" : plan.id === "tier_3" || plan.id === "tier_4" ? "pro" : "starter");
     if (plan.id === "tier_5") {
       setSalesChannel("hybrid");
       setCatalogPosCount(2);
@@ -555,13 +364,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setSelectedVolumeTier(plan.id);
         const billingCycle = initialPlanOptions.billing || "monthly";
         setModalBilling(billingCycle);
-        setSelectedPlan(
-          plan.id === "tier_5"
-            ? "enterprise"
-            : plan.id === "tier_3" || plan.id === "tier_4"
-              ? "pro"
-              : "starter"
-        );
+        setSelectedPlan(plan.id === "tier_5" ? "enterprise" : plan.id === "tier_3" || plan.id === "tier_4" ? "pro" : "starter");
         const pos = initialPlanOptions.posCount || (plan.id === "tier_5" ? 2 : 0);
         setCatalogPosCount(pos);
         setSalesChannel(pos > 0 || plan.id === "tier_5" ? "hybrid" : "online");
@@ -577,13 +380,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     } else {
       const plan = PRICING_PLANS[activeSliderIndex] || PRICING_PLANS[2];
       setSalesChannel(catalogPosCount > 0 || plan.id === "tier_5" ? "hybrid" : "online");
-      setSelectedPlan(
-        plan.id === "tier_5"
-          ? "enterprise"
-          : plan.id === "tier_3" || plan.id === "tier_4"
-            ? "pro"
-            : "starter"
-      );
+      setSelectedPlan(plan.id === "tier_5" ? "enterprise" : plan.id === "tier_3" || plan.id === "tier_4" ? "pro" : "starter");
     }
   };
 
@@ -599,6 +396,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         const min = currentSelectedPlan.id === "tier_5" ? 2 : 0;
         return Math.max(min, Math.min(20, prev + delta));
       });
+    }
+  };
+
+  const handleModalTierSelect = (tier: (typeof VOLUME_PRICING_OPTIONS)[number]) => {
+    const foundIdx = PRICING_PLANS.findIndex((p) => p.id === tier.id);
+    if (foundIdx >= 0) {
+      handleSliderIndexChange(foundIdx);
+    } else {
+      setSelectedVolumeTier(tier.id);
+      setExpectedVolume(tier.range);
+      setSelectedPlan(tier.mappedPlan);
     }
   };
 
@@ -700,9 +508,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setTimeout(() => setPasswordNotice(null), 4000);
   };
 
-  const resetTransientStates = useCallback((targetMode: "signin" | "signup") => {
-    setMode(targetMode);
-    setRoleError(null);
+  const resetAllFlows = () => {
+    setSignupStep(1);
+    setIsSignupSuccess(false);
+    setSignupSuccessData(null);
+    setRedirectCountdown(5);
     setSigninForgotMode(false);
     setSigninError(null);
     setResetError(null);
@@ -711,87 +521,41 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setResetSent(false);
     setPassword("");
     setShowPassword(false);
+    setSignupPassword("");
     setShowSignupPassword(false);
     setIsLaunching(false);
-    setSignupLaunchError(null);
-    setPaymentError(null);
-    setIsVerifyingPayment(false);
+    setCountry("Egypt");
+    setCurrency("EGP");
+    setCity("Cairo");
+    setAddress("");
+    setIsLocating(false);
+    setLocationUrl(null);
+    setLocationStatus(null);
+    setPhoneCountryCode("+20");
     setPasswordNotice(null);
     setShowCapabilities(false);
-  }, []);
+    if (!initialPlanOptions) {
+      setModalPricingMode("catalog");
+      setActiveSliderIndex(2);
+      setSelectedVolumeTier("tier_3");
+      setExpectedVolume("50-100 products");
+      setCatalogPosCount(0);
+      setPosOnlyPosCount(1);
+      setSalesChannel("hybrid");
+    }
+  };
 
-  const resetAllFlows = useCallback(
-    (clearSavedDraft = false) => {
-      resetTransientStates(initialMode);
-      setSignupStep(1);
-      setIsSignupSuccess(false);
-      setSignupSuccessData(null);
-      setRedirectCountdown(5);
-      setCheckoutMode("iframe");
-      setPaymentSession(null);
-      setIsCreatingSession(false);
-      setIsVerifyingPayment(false);
-      setPaymentError(null);
-      setStagedOnboarding(null);
-      setHostedPageOpened(false);
-      hasConfirmedPaymentRef.current = false;
-      setStoreName("");
-      setLegalName("");
-      setCategory("clothing");
-      setCountry("Egypt");
-      setCurrency("EGP");
-      setCity("Cairo");
-      setAddress("");
-      setIsLocating(false);
-      setLocationUrl(null);
-      setLocationStatus(null);
-      setEmail("");
-      setPhone("");
-      setPhoneCountryCode("+20");
-      setSignupPassword("");
-      if (!initialPlanOptions) {
-        setModalPricingMode("catalog");
-        setActiveSliderIndex(2);
-        setSelectedVolumeTier("tier_3");
-        setExpectedVolume("50-100 products");
-        setCatalogPosCount(0);
-        setPosOnlyPosCount(1);
-        setSalesChannel("hybrid");
-        setSelectedPlan("pro");
-        setModalBilling("monthly");
-      }
-      if (clearSavedDraft) {
-        clearSignupDraft();
-      }
-    },
-    [initialMode, initialPlanOptions, resetTransientStates]
-  );
-
-  // Close ONLY when user clicks the explicit Close (X) button
   const handleClose = () => {
-    resetTransientStates(mode);
+    resetAllFlows();
     onClose();
   };
 
   useEffect(() => {
-    if (isOpen) {
-      setMode(initialMode);
-      setSelectedRole(initialRole === "wholesaler" ? "wholesaler" : "merchant");
-      setScreen("auth");
-      resetTransientStates(initialMode);
-      restoreDraftFromStorage();
-      if (typeof window !== "undefined") {
-        const params = new URLSearchParams(window.location.search);
-        const stepParam = params.get("step");
-        if (stepParam && SIGNUP_STEPS.includes(Number(stepParam) as SignupStep)) {
-          setSignupStep(Number(stepParam) as SignupStep);
-        }
-      }
-      hasHydratedDraftRef.current = true;
-    } else {
-      hasHydratedDraftRef.current = false;
-    }
-  }, [isOpen, initialMode, initialRole, resetTransientStates, restoreDraftFromStorage]);
+    setMode(initialMode);
+    setSelectedRole(initialRole === "wholesaler" ? "wholesaler" : "merchant");
+    setScreen("auth");
+    resetAllFlows();
+  }, [initialMode, initialRole]);
 
   useEffect(() => {
     if (isOpen) {
@@ -812,6 +576,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     if (isOpen) {
       previouslyFocusedElement.current = document.activeElement as HTMLElement;
       setTimeout(() => modalRef.current?.focus(), 50);
+      const handleKeyDown = (e: KeyboardEvent) => {
+        if (e.key === "Escape") handleClose();
+      };
+      window.addEventListener("keydown", handleKeyDown);
+      return () => window.removeEventListener("keydown", handleKeyDown);
     } else {
       previouslyFocusedElement.current?.focus();
     }
@@ -830,12 +599,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     return () => clearTimeout(timer);
   }, [isSignupSuccess, redirectCountdown, signupSuccessData]);
 
-  // Switch between Sign in and Sign up without losing entered signup data
   const switchMode = (newMode: "signin" | "signup") => {
-    resetTransientStates(newMode);
-    if (newMode === "signup") {
-      restoreDraftFromStorage();
-    }
+    setMode(newMode);
+    resetAllFlows();
   };
 
   const isSignupStepValid = () => {
@@ -843,47 +609,34 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       case 1:
         return modalPricingMode === "pos_only" ? posOnlyPosCount >= 1 : !!expectedVolume && tierPrice > 0;
       case 2:
-        return storeName.trim().length > 0;
+        return storeName.trim().length > 0 && legalName.trim().length > 0;
       case 3:
         return category.trim().length > 0;
       case 4:
-        return country.trim().length > 0 && city.trim().length > 0;
+        return country.trim().length > 0 && city.trim().length > 0 && address.trim().length > 0;
       case 5: {
         const cleanPhoneDigits = phone.replace(/\D/g, "");
-        return (
-          email.includes("@") &&
-          email.includes(".") &&
-          cleanPhoneDigits.length >= 8 &&
-          signupPassword.length >= 6
-        );
+        return email.includes("@") && email.includes(".") && cleanPhoneDigits.length === 11 && signupPassword.length > 10;
       }
       case 6:
-        return true;
-      case 7:
         return true;
       default:
         return false;
     }
   };
 
-  const initiateKashierSession = useCallback(
-    async (preferredMode?: "iframe" | "page"): Promise<{
-      sessionId: string;
-      sessionUrl: string;
-      orderId: string;
-      storeId: string;
-    } | null> => {
-      setSignupLaunchError(null);
-      setPaymentError(null);
-      setIsCreatingSession(true);
+  const handleSignupNext = () => {
+    if (!isSignupStepValid()) return;
+    if (signupStep < 6) {
+      setSignupStep((s) => (s + 1) as any);
+    } else {
+      setIsLaunching(true);
+      if (typeof window !== "undefined") {
+        localStorage.setItem("matager_user_role", "merchant");
+      }
 
-      const targetMode = preferredMode || checkoutMode;
-
-      const finalAddress = address.trim()
-        ? locationUrl && !address.includes("google.com/maps")
-          ? `${address.trim()} (${locationUrl})`
-          : address.trim()
-        : `${city}, ${country}`;
+      const finalAddress =
+        locationUrl && !address.includes("google.com/maps") ? `${address.trim()} (${locationUrl})` : address.trim();
 
       const finalSalesChannel: "hybrid" | "online" | "pos" =
         modalPricingMode === "pos_only"
@@ -895,423 +648,84 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       const cleanPhoneDigits = phone.replace(/\D/g, "");
       const fullPhone = `${phoneCountryCode}${cleanPhoneDigits}`;
 
-      try {
-        const { uid, idToken, userEmail } = await prepareStoreOwnerAuth({
-          email,
-          password: signupPassword || "MatagerStore2026!",
-          storeName: storeName.trim(),
-        });
+      setupStoreOwnerAccount({
+        salesChannel: finalSalesChannel,
+        expectedVolume,
+        tierPrice,
+        currency: activeCountryObj.currency,
+        storeName,
+        legalName,
+        category,
+        country,
+        city,
+        address: finalAddress,
+        email,
+        phone: fullPhone,
+        password: signupPassword || "MatagerStore2026!",
+        selectedPlan,
+      })
+        .then(({ store, user }) => {
+          const sId = store?.id || `store_${Date.now()}`;
+          const slug =
+            storeName
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, "-")
+              .replace(/^-|-$/g, "") || "store";
 
-        const sId = `store_${uid}`;
-        const orderId = `SUB-${Date.now()}`;
-        const numPrice =
-          typeof tierPrice === "number"
-            ? tierPrice
-            : parseFloat(String(tierPrice).replace(/[^0-9.]/g, "")) || 0;
-        const currencyCode = activeCountryObj.currency || "EGP";
-        const posCount = modalPricingMode === "pos_only" ? posOnlyPosCount : catalogPosCount;
-
-        const pendingOnboardingData = {
-          uid,
-          idToken,
-          storeId: sId,
-          orderId,
-          salesChannel: finalSalesChannel,
-          expectedVolume,
-          tierPrice: numPrice,
-          currency: currencyCode,
-          storeName: storeName.trim(),
-          legalName: legalName.trim() || storeName.trim(),
-          category,
-          country,
-          city,
-          address: finalAddress,
-          email: userEmail || email,
-          phone: fullPhone,
-          password: signupPassword || "MatagerStore2026!",
-          selectedPlan,
-          modalPricingMode,
-          modalBilling,
-          posCount,
-          createdAt: new Date().toISOString(),
-        };
-
-        setStagedOnboarding(pendingOnboardingData);
-
-        const sessionRes = await fetch("/api/kashier/create-session", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            amount: numPrice,
-            currency: currencyCode,
-            orderId,
-            storeId: sId,
-            customerEmail: userEmail || email,
-            customerPhone: fullPhone,
-            locale: isAr ? "ar" : "en",
-            pendingOnboarding: pendingOnboardingData,
-            metaData: {
-              storeName: storeName.trim(),
-              legalName: legalName.trim() || storeName.trim(),
-              category,
-              planId: selectedVolumeTier || "starter",
-              selectedPlan,
-              expectedVolume,
-              pricingMode: modalPricingMode,
-              billingCycle: modalBilling,
-              posCount,
-            },
-          }),
-        });
-
-        const sessionJson = await sessionRes.json().catch(() => ({}));
-
-        if (!sessionRes.ok || !sessionJson.sessionUrl) {
-          throw new Error(
-            sessionJson.error ||
-              (isAr
-                ? "فشل في تهيئة جلسة الدفع عبر كاشير"
-                : "Failed to initialize Kashier payment session")
-          );
-        }
-
-        const sessionObj = {
-          sessionId: sessionJson.sessionId || sessionJson.raw?._id || `sess_${orderId}`,
-          sessionUrl: sessionJson.sessionUrl,
-          orderId,
-          storeId: sId,
-          amount: numPrice,
-          currency: currencyCode,
-        };
-
-        setPaymentSession(sessionObj);
-        setIsCreatingSession(false);
-
-        if (typeof window !== "undefined") {
-          localStorage.setItem(
-            "matager_pending_onboarding",
-            JSON.stringify(pendingOnboardingData)
-          );
-          sessionStorage.setItem(
-            "matager_pending_onboarding",
-            JSON.stringify(pendingOnboardingData)
-          );
-          localStorage.setItem(
-            "matager_pending_subscription",
-            JSON.stringify({
-              storeId: sId,
-              orderId,
-              amount: numPrice,
-              currency: currencyCode,
-              planId: selectedVolumeTier || "starter",
-              selectedPlan,
-              sessionId: sessionObj.sessionId,
-              sessionUrl: sessionObj.sessionUrl,
-              createdAt: new Date().toISOString(),
-            })
-          );
-        }
-
-        if (targetMode === "page") {
-          setHostedPageOpened(true);
-          window.open(sessionJson.sessionUrl, "_blank");
-        }
-
-        return sessionObj;
-      } catch (err: any) {
-        console.error("Payment session initialization error:", err);
-        setIsCreatingSession(false);
-        const msg =
-          err?.message ||
-          (isAr
-            ? "تعذر إعداد جلسة الدفع عبر كاشير. يرجى المحاولة مرة أخرى."
-            : "Could not create Kashier payment session. Please try again.");
-        setPaymentError(msg);
-        setSignupLaunchError(msg);
-        return null;
-      }
-    },
-    [
-      checkoutMode,
-      address,
-      locationUrl,
-      city,
-      country,
-      modalPricingMode,
-      catalogPosCount,
-      selectedVolumeTier,
-      phone,
-      phoneCountryCode,
-      email,
-      signupPassword,
-      storeName,
-      tierPrice,
-      activeCountryObj.currency,
-      posOnlyPosCount,
-      expectedVolume,
-      legalName,
-      category,
-      selectedPlan,
-      modalBilling,
-      isAr,
-    ]
-  );
-
-  const handleConfirmPaymentSuccess = useCallback(
-    async (info: { transactionId?: string; orderId?: string; storeId?: string }) => {
-      if (hasConfirmedPaymentRef.current || isSignupSuccess) return;
-      hasConfirmedPaymentRef.current = true;
-      setIsVerifyingPayment(true);
-
-      const onboarding =
-        stagedOnboarding ||
-        (typeof window !== "undefined"
-          ? JSON.parse(localStorage.getItem("matager_pending_onboarding") || "null")
-          : null);
-
-      const sId =
-        info.storeId ||
-        paymentSession?.storeId ||
-        onboarding?.storeId ||
-        `store_${onboarding?.uid || Date.now()}`;
-      const ordId =
-        info.orderId ||
-        paymentSession?.orderId ||
-        onboarding?.orderId ||
-        `sub_${sId}_${Date.now()}`;
-      const txnId = info.transactionId || `TXN_${Date.now()}`;
-      const paidAt = new Date().toISOString();
-
-      try {
-        // 1. Provision store and client to RTDB & Firestore ONLY NOW after verified payment
-        if (onboarding) {
-          await provisionPaidStoreOwnerAccount(onboarding, {
-            transactionId: txnId,
-            orderId: ordId,
-            paidAt,
-          }).catch(console.warn);
-        }
-
-        // 2. Activate subscription and ledger in RTDB
-        await activateSubscription(sId, ordId, {
-          transactionId: txnId,
-          paidAt,
-          amount: onboarding?.tierPrice || paymentSession?.amount || tierPrice,
-          currency: onboarding?.currency || paymentSession?.currency || "EGP",
-          planId: onboarding?.selectedPlan || selectedPlan,
-          volumeTier: onboarding?.expectedVolume || expectedVolume,
-        }).catch(console.warn);
-
-        // 3. Update active merchant session state in localStorage
-        if (typeof window !== "undefined") {
-          const cleanId = sId.replace(/^store_/, "");
-          localStorage.setItem("matager_current_store_id", sId);
-          localStorage.setItem("matager_active_store_id", sId);
-          localStorage.setItem("matager_active_user_id", cleanId);
-          localStorage.setItem("matager_user_role", "merchant");
-          localStorage.setItem(
-            "matager_active_store_name",
-            onboarding?.storeName || storeName || "My Store"
-          );
-          clearSignupDraft();
-          localStorage.removeItem("matager_pending_onboarding");
-          localStorage.removeItem("matager_pending_subscription");
-        }
-
-        const storeSlug = formatStoreSlug(onboarding?.storeName || storeName);
-
-        setIsVerifyingPayment(false);
-        setSignupSuccessData({
-          storeId: sId,
-          storeName: onboarding?.storeName || storeName || "My Store",
-          subdomain: `${storeSlug}.matager.com`,
-          email: onboarding?.email || email,
-          plan: onboarding?.selectedPlan || selectedPlan,
-        });
-        setIsSignupSuccess(true);
-        setRedirectCountdown(3);
-      } catch (err: any) {
-        console.error("Error finalizing store provisioning after payment:", err);
-        setIsVerifyingPayment(false);
-        setSignupSuccessData({
-          storeId: sId,
-          storeName: storeName || "My Store",
-          subdomain: `${formatStoreSlug(storeName)}.matager.com`,
-          email,
-          plan: selectedPlan,
-        });
-        setIsSignupSuccess(true);
-        setRedirectCountdown(3);
-      }
-    },
-    [
-      isSignupSuccess,
-      stagedOnboarding,
-      paymentSession,
-      tierPrice,
-      selectedPlan,
-      expectedVolume,
-      storeName,
-      email,
-    ]
-  );
-
-  // Automatically initialize session on entering step 7
-  useEffect(() => {
-    if (
-      isOpen &&
-      signupStep === 7 &&
-      !paymentSession &&
-      !isCreatingSession &&
-      !isSignupSuccess &&
-      email &&
-      storeName
-    ) {
-      initiateKashierSession();
-    }
-  }, [
-    isOpen,
-    signupStep,
-    paymentSession,
-    isCreatingSession,
-    isSignupSuccess,
-    email,
-    storeName,
-    initiateKashierSession,
-  ]);
-
-  // Listen for window message from Kashier iframe or callback redirect
-  useEffect(() => {
-    if (!isOpen || signupStep !== 7 || isSignupSuccess) return;
-
-    const handleWindowMessage = (e: MessageEvent) => {
-      const data = e.data;
-      if (!data) return;
-
-      if (data.type === "KASHIER_PAYMENT_SUCCESS") {
-        handleConfirmPaymentSuccess({
-          transactionId: data.transactionId,
-          orderId: data.orderId,
-          storeId: data.storeId,
-        });
-        return;
-      }
-
-      const isKashierSuccess =
-        data.paymentStatus === "SUCCESS" ||
-        data.status === "SUCCESS" ||
-        data.data?.paymentStatus === "SUCCESS" ||
-        data.kashierResponse?.paymentStatus === "SUCCESS";
-
-      if (isKashierSuccess) {
-        handleConfirmPaymentSuccess({
-          transactionId: data.transactionId || data.kashierTxnId,
-          orderId: data.orderId || paymentSession?.orderId,
-          storeId: data.storeId || paymentSession?.storeId,
-        });
-      }
-    };
-
-    window.addEventListener("message", handleWindowMessage);
-    return () => window.removeEventListener("message", handleWindowMessage);
-  }, [isOpen, signupStep, isSignupSuccess, paymentSession, handleConfirmPaymentSuccess]);
-
-  // Polling check for Kashier session status
-  useEffect(() => {
-    if (!isOpen || signupStep !== 7 || isSignupSuccess || !paymentSession?.sessionId) return;
-
-    const interval = setInterval(async () => {
-      try {
-        const res = await fetch("/api/kashier/session-status", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            sessionId: paymentSession.sessionId,
-            orderId: paymentSession.orderId,
-            storeId: paymentSession.storeId,
-            pendingOnboarding: stagedOnboarding,
-          }),
-        });
-
-        if (res.ok) {
-          const json = await res.json();
-          if (json.isPaid) {
-            handleConfirmPaymentSuccess({
-              transactionId: json.transactionId,
-              orderId: paymentSession.orderId,
-              storeId: paymentSession.storeId,
-            });
-          } else if (json.isFailed) {
-            setPaymentError(
-              isAr
-                ? "تم رفض المعاملة أو إلغاؤها. يرجى مراجعة بيانات البطاقة وإعادة المحاولة."
-                : "Payment was declined or cancelled. Please verify card details and retry."
-            );
-          }
-        }
-      } catch (_) {}
-    }, 2500);
-
-    return () => clearInterval(interval);
-  }, [
-    isOpen,
-    signupStep,
-    isSignupSuccess,
-    paymentSession,
-    stagedOnboarding,
-    handleConfirmPaymentSuccess,
-    isAr,
-  ]);
-
-  const handleSignupNext = () => {
-    if (!isSignupStepValid()) return;
-    if (signupStep < TOTAL_SIGNUP_STEPS) {
-      setSignupStep((s) => (s + 1) as SignupStep);
-    } else {
-      // On Step 6: Trigger session initiation or status check
-      if (!paymentSession) {
-        initiateKashierSession(checkoutMode);
-      } else if (checkoutMode === "page" && !hostedPageOpened) {
-        setHostedPageOpened(true);
-        window.open(paymentSession.sessionUrl, "_blank");
-      } else {
-        // Manual verification trigger (works for both iframe and opened page)
-        setIsVerifyingPayment(true);
-        setPaymentError(null);
-        fetch("/api/kashier/session-status", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            sessionId: paymentSession.sessionId,
-            orderId: paymentSession.orderId,
-            storeId: paymentSession.storeId,
-            pendingOnboarding: stagedOnboarding,
-          }),
-        })
-          .then((res) => res.json())
-          .then((data) => {
-            setIsVerifyingPayment(false);
-            if (data.isPaid) {
-              handleConfirmPaymentSuccess({
-                transactionId: data.transactionId,
-                orderId: paymentSession.orderId,
-                storeId: paymentSession.storeId,
-              });
-            } else {
-              setPaymentError(
-                isAr
-                  ? "لم يتم تأكيد الدفع بعد. يرجى إتمام العملية داخل نافذة كاشير ثم التحقق مجدداً."
-                  : "Payment not confirmed yet. Please complete checkout in Kashier and verify again."
-              );
+          if (typeof window !== "undefined") {
+            localStorage.setItem("matager_user_role", "merchant");
+            localStorage.setItem("matager_current_store_id", sId);
+            localStorage.setItem("matager_active_store_id", sId);
+            localStorage.setItem("matager_active_store_name", storeName);
+            if (user?.id) {
+              localStorage.setItem("matager_active_user_id", user.id);
             }
-          })
-          .catch(() => setIsVerifyingPayment(false));
-      }
+          }
+
+          setIsLaunching(false);
+          setSignupSuccessData({
+            storeId: sId,
+            storeName,
+            subdomain: `${slug}.matager.com`,
+            email,
+            plan: selectedPlan,
+          });
+          setIsSignupSuccess(true);
+          setRedirectCountdown(5);
+        })
+        .catch((err) => {
+          console.error("Firebase store setup error:", err);
+          const fallbackStoreId = `store_${Date.now()}`;
+          const slug =
+            storeName
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, "-")
+              .replace(/^-|-$/g, "") || "store";
+
+          if (typeof window !== "undefined") {
+            localStorage.setItem("matager_user_role", "merchant");
+            localStorage.setItem("matager_current_store_id", fallbackStoreId);
+            localStorage.setItem("matager_active_store_id", fallbackStoreId);
+            localStorage.setItem("matager_active_store_name", storeName);
+            localStorage.setItem("matager_active_user_id", `owner_${Date.now()}`);
+          }
+
+          setIsLaunching(false);
+          setSignupSuccessData({
+            storeId: fallbackStoreId,
+            storeName,
+            subdomain: `${slug}.matager.com`,
+            email,
+            plan: selectedPlan,
+          });
+          setIsSignupSuccess(true);
+          setRedirectCountdown(5);
+        });
     }
   };
 
   const handleSignupBack = () => {
-    if (signupStep > 1) setSignupStep((s) => (s - 1) as SignupStep);
+    if (signupStep > 1) setSignupStep((s) => (s - 1) as any);
   };
 
   const handleSingleStepSignIn = async (e?: React.FormEvent) => {
@@ -1452,37 +866,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   const capabilitiesCount = (isAr ? currentSelectedPlan.capabilitiesAr : currentSelectedPlan.capabilities).length;
   const posTerminalPrice = modalBilling === "yearly" ? 180 : POS_ONLY_TERMINAL_PRICE;
-  const canAdvanceCurrentStep =
-    isSignupStepValid() && !isLaunching && !isCreatingSession && !isVerifyingPayment;
-  const stepProgressPercent = (signupStep / TOTAL_SIGNUP_STEPS) * 100;
-  const nextStepLabel = (() => {
-    if (signupStep < 7) {
-      return isAr ? NEXT_STEP_HINTS[signupStep].ar : NEXT_STEP_HINTS[signupStep].en;
-    }
-    if (isVerifyingPayment) {
-      return isAr ? "جارِ التحقق وتفعيل المتجر..." : "Verifying & Activating...";
-    }
-    if (isCreatingSession) {
-      return isAr ? "جارِ تهيئة كاشير..." : "Initializing Kashier...";
-    }
-    if (checkoutMode === "iframe") {
-      return paymentSession
-        ? isAr
-          ? "التحقق من حالة الدفع"
-          : "Check Payment Status"
-        : isAr
-          ? "بدء الدفع المدمج (iFrame)"
-          : "Start Embedded Payment";
-    } else {
-      return hostedPageOpened
-        ? isAr
-          ? "التحقق من حالة الدفع"
-          : "Verify Payment Status"
-        : isAr
-          ? "ادفع وأطلق مساحة عملك"
-          : "Pay & Launch Workspace";
-    }
-  })();
   const viewKey = `${screen}-${selectedRole}-${mode}-${signupStep}-${modalPricingMode}-${signinForgotMode}-${isSignupSuccess}`;
 
   return (
@@ -1493,12 +876,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       aria-modal="true"
       dir={dir}
     >
-      {/* Backdrop does NOT close the modal */}
       <motion.div
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
         transition={{ duration: 0.22, ease: STEP_EASE }}
+        onClick={handleClose}
         className="fixed inset-0 bg-black/80 backdrop-blur-md"
       />
 
@@ -1526,12 +909,23 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           aria-hidden="true"
         />
 
-        {/* Fixed Header (Only Close button dismisses modal) */}
+        {/* Fixed Header */}
         <div className="relative mb-3">
           <div className="flex items-center justify-between pb-2 border-b border-[var(--color-border-subtle)]">
             <div className="flex items-center gap-3">
               <MatagerLogo size="sm" showWordmark={true} animated={false} />
             </div>
+
+            {screen === "auth" && selectedRole === "merchant" && mode === "signup" && !isSignupSuccess && (
+              <div className="flex items-center gap-1" aria-label={`Step ${signupStep} of 6`}>
+                {[1, 2, 3, 4, 5, 6].map((dot) => (
+                  <span
+                    key={dot}
+                    className={`msm-dot ${dot === signupStep ? "is-active" : dot < signupStep ? "is-passed" : ""}`}
+                  />
+                ))}
+              </div>
+            )}
 
             <button
               type="button"
@@ -1579,7 +973,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   ease: STEP_EASE,
                 }}
               >
-                {/* Role chooser */}
+                {/* Role chooser (kept as future path) */}
                 {screen === "role_chooser" && (
                   <div className="space-y-4">
                     <div>
@@ -1817,8 +1211,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                               type="button"
                               onClick={() => handleModalPricingModeChange("catalog")}
                               className={`px-3 py-1.5 rounded-lg font-semibold text-center transition-all ${modalPricingMode === "catalog"
-                                  ? "bg-[var(--color-surface-hover)] shadow-sm"
-                                  : "text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
+                                ? "bg-[var(--color-surface-hover)] shadow-sm"
+                                : "text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
                                 }`}
                             >
                               {isAr ? "متجر موحد (كتالوج)" : "Unified Store (Catalog)"}
@@ -1827,8 +1221,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                               type="button"
                               onClick={() => handleModalPricingModeChange("pos_only")}
                               className={`px-3 py-1.5 rounded-lg font-semibold text-center transition-all ${modalPricingMode === "pos_only"
-                                  ? "bg-[var(--color-surface-hover)] shadow-sm"
-                                  : "text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
+                                ? "bg-[var(--color-surface-hover)] shadow-sm"
+                                : "text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
                                 }`}
                             >
                               {isAr ? "نقاط بيع فقط (POS)" : "POS & Admin Only"}
@@ -1840,8 +1234,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                               type="button"
                               onClick={() => handleModalBillingChange("monthly")}
                               className={`px-2.5 py-1 rounded-lg transition-all font-medium ${modalBilling === "monthly"
-                                  ? "bg-[var(--color-surface-hover)] text-[var(--color-text-primary)] font-semibold"
-                                  : "text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)]"
+                                ? "bg-[var(--color-surface-hover)] text-[var(--color-text-primary)] font-semibold"
+                                : "text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)]"
                                 }`}
                             >
                               {isAr ? "شهري" : "Monthly"}
@@ -1850,8 +1244,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                               type="button"
                               onClick={() => handleModalBillingChange("yearly")}
                               className={`px-2.5 py-1 rounded-lg transition-all font-medium flex items-center gap-1 ${modalBilling === "yearly"
-                                  ? "bg-[var(--color-surface-hover)] text-[var(--color-text-primary)] font-semibold"
-                                  : "text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)]"
+                                ? "bg-[var(--color-surface-hover)] text-[var(--color-text-primary)] font-semibold"
+                                : "text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)]"
                                 }`}
                             >
                               <span>{isAr ? "سنوي" : "Yearly"}</span>
@@ -1863,6 +1257,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         {modalPricingMode === "catalog" && (
                           <div className="space-y-2">
                             <div className="p-3 rounded-[12px] bg-[var(--color-surface)] border border-[var(--color-border)] space-y-2">
+                              {/* Slider section */}
                               <div className="space-y-1.5">
                                 <div
                                   ref={modalSliderRef}
@@ -1892,8 +1287,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                                       <div
                                         key={plan.id}
                                         className={`w-2.5 h-2.5 rounded-full border transition-all ${idx <= activeSliderIndex
-                                            ? "bg-[var(--color-primary-light)] border-white/70 shadow-xs"
-                                            : "bg-[var(--color-surface)] border-[var(--color-border)]"
+                                          ? "bg-[var(--color-primary-light)] border-white/70 shadow-xs"
+                                          : "bg-[var(--color-surface)] border-[var(--color-border)]"
                                           }`}
                                       />
                                     ))}
@@ -1907,8 +1302,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                                       key={plan.id}
                                       onClick={() => handleSliderIndexChange(idx)}
                                       className={`hover:text-[var(--color-text-primary)] transition-colors px-1 py-0.5 rounded ${idx === activeSliderIndex
-                                          ? "font-bold text-[var(--color-primary-light)] bg-[var(--color-surface-elevated)]"
-                                          : ""
+                                        ? "font-bold text-[var(--color-primary-light)] bg-[var(--color-surface-elevated)]"
+                                        : ""
                                         }`}
                                     >
                                       {isAr ? plan.rangeAr : plan.range}
@@ -1917,6 +1312,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                                 </div>
                               </div>
 
+                              {/* Plan + price */}
                               <div className="flex items-start justify-between gap-3">
                                 <div>
                                   <div className="flex items-center gap-2">
@@ -1953,6 +1349,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                                 </div>
                               </div>
 
+                              {/* POS Stepper for Catalog */}
                               <div className="flex items-center justify-between pt-1.5 border-t border-[var(--color-border-subtle)] mt-1">
                                 <div>
                                   <label className="block text-[10px] font-semibold text-[var(--color-text-primary)]">
@@ -1993,6 +1390,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                                 </div>
                               </div>
 
+                              {/* Capabilities Toggle */}
                               <button
                                 type="button"
                                 onClick={() => setShowCapabilities((v) => !v)}
@@ -2010,6 +1408,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                                 </span>
                               </button>
 
+                              {/* Capabilities Grid */}
                               <div
                                 id="plan-capabilities"
                                 className={
@@ -2028,6 +1427,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                                   ))}
                               </div>
 
+                              {/* Enterprise Callout */}
                               <div className="pt-1 flex items-center justify-end">
                                 <button
                                   type="button"
@@ -2164,10 +1564,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
                           <div>
                             <label className="block text-[11px] font-medium text-[var(--color-text-secondary)] mb-1">
-                              {isAr ? "الاسم القانوني للشركة (اختياري)" : "Legal name (Optional)"}
+                              {isAr ? "الاسم القانوني للشركة" : "Legal name"}
                             </label>
                             <input
                               type="text"
+                              required
                               value={legalName}
                               onChange={(e) => setLegalName(e.target.value)}
                               placeholder={isAr ? "شركة الأناقة للتجارة ذ.م.م" : "Legal company name"}
@@ -2409,7 +1810,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
                           <div>
                             <label className="block text-[11px] font-medium text-[var(--color-text-secondary)] mb-1">
-                              {isAr ? "رقم الهاتف المحمول" : "Mobile Phone"}
+                              {isAr ? "رقم الهاتف المحمول)" : "Mobile Phone"}
                             </label>
                             <div className="flex gap-2">
                               <div className="w-24 sm:w-28 shrink-0">
@@ -2499,538 +1900,101 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       </div>
                     )}
 
-                    {/* STEP 6: REVIEW SELECTIONS */}
+                    {/* STEP 6 */}
                     {signupStep === 6 && (
                       <div className="space-y-3">
                         <div>
                           <span className="text-[10px] font-ui text-[var(--color-text-muted)] tracking-wider font-bold block mb-0.5">
-                            {isAr ? "الخطوة 6: مراجعة الاختيارات" : "Step 6: Review Selections"}
+                            {isAr ? "الخطوة 6: المراجعة والإطلاق" : "Step 6: Review & launch"}
                           </span>
                           <h2 className="font-heading text-lg sm:text-xl font-normal text-[var(--color-text-primary)]">
-                            {isAr ? "راجع تفاصيل متجرك قبل الدفع" : "Review Store Details Before Payment"}
+                            {isAr ? "جاهز لإطلاق مساحة العمل" : "Review & launch"}
                           </h2>
-                          <p className="text-[11px] text-[var(--color-text-muted)] mt-0.5">
-                            {isAr
-                              ? "تأكد من صحة بيانات الحساب والمتجر والباقة قبل إتمام الدفع وتفعيل مساحة العمل. يمكنك تعديل أي قسم بالضغط على تعديل."
-                              : "Verify your account, store, and subscription details before launching your workspace."}
-                          </p>
                         </div>
 
-                        {/* Section 1: Account & Owner Details */}
-                        <div className="p-3 rounded-[14px] bg-[var(--color-surface-elevated)] border border-[var(--color-border)] space-y-2">
-                          <div className="flex items-center justify-between pb-1.5 border-b border-[var(--color-border-subtle)]">
-                            <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--color-text-primary)]">
-                              <User className="w-3.5 h-3.5 text-[var(--color-primary-light)]" />
-                              <span>{isAr ? "بيانات المالك والحساب" : "Account & Owner Details"}</span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => setSignupStep(5)}
-                              className="text-[10px] font-bold text-[var(--color-primary-light)] hover:underline flex items-center gap-1 px-2 py-0.5 rounded-[6px] hover:bg-[var(--color-primary-light)]/10 transition-colors cursor-pointer"
-                            >
-                              <Edit2 className="w-2.5 h-2.5" />
-                              <span>{isAr ? "تعديل" : "Edit"}</span>
-                            </button>
+                        <div className="p-3 rounded-[12px] bg-[var(--color-surface-elevated)] border border-[var(--color-border)] space-y-1.5 text-[11px]">
+                          <div className="flex justify-between py-0.5">
+                            <span className="text-[var(--color-text-secondary)]">{isAr ? "نوع الباقة" : "Plan Type"}</span>
+                            <span className="font-medium text-[var(--color-text-primary)]">
+                              {modalPricingMode === "pos_only"
+                                ? isAr
+                                  ? "نقاط بيع ولوحة تحكم فقط"
+                                  : "POS & Admin Only"
+                                : isAr
+                                  ? "متجر موحد (كتالوج)"
+                                  : "Unified Store (Catalog)"}
+                            </span>
                           </div>
-
-                          <div className="grid grid-cols-2 gap-2 text-[11px]">
-                            <div>
-                              <span className="block text-[10px] text-[var(--color-text-muted)]">{isAr ? "اسم المالك:" : "Owner Name:"}</span>
-                              <span className="font-semibold text-[var(--color-text-primary)] truncate block">{storeName || "—"}</span>
-                            </div>
-                            <div>
-                              <span className="block text-[10px] text-[var(--color-text-muted)]">{isAr ? "الاسم التجاري القانوني:" : "Legal Business Name:"}</span>
-                              <span className="font-semibold text-[var(--color-text-primary)] truncate block">{legalName || storeName || "—"}</span>
-                            </div>
-                            <div>
-                              <span className="block text-[10px] text-[var(--color-text-muted)]">{isAr ? "البريد الإلكتروني:" : "Email:"}</span>
-                              <span className="font-semibold text-[var(--color-text-primary)] truncate block" dir="ltr">{email || "—"}</span>
-                            </div>
-                            <div>
-                              <span className="block text-[10px] text-[var(--color-text-muted)]">{isAr ? "رقم الهاتف:" : "Phone:"}</span>
-                              <span className="font-semibold text-[var(--color-text-primary)] truncate block" dir="ltr">{phoneCountryCode} {phone}</span>
-                            </div>
+                          <div className="flex justify-between py-0.5">
+                            <span className="text-[var(--color-text-secondary)]">
+                              {modalPricingMode === "pos_only"
+                                ? isAr
+                                  ? "محطات الكاشير"
+                                  : "POS Terminals"
+                                : isAr
+                                  ? "سعة المنتجات المتوقعة"
+                                  : "Expected Volume"}
+                            </span>
+                            <span className="font-medium text-[var(--color-text-primary)]">{expectedVolume}</span>
                           </div>
-                        </div>
-
-                        {/* Section 2: Store Configuration */}
-                        <div className="p-3 rounded-[14px] bg-[var(--color-surface-elevated)] border border-[var(--color-border)] space-y-2">
-                          <div className="flex items-center justify-between pb-1.5 border-b border-[var(--color-border-subtle)]">
-                            <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--color-text-primary)]">
-                              <Store className="w-3.5 h-3.5 text-[var(--color-primary-light)]" />
-                              <span>{isAr ? "إعدادات المتجر" : "Store Configuration"}</span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => setSignupStep(2)}
-                              className="text-[10px] font-bold text-[var(--color-primary-light)] hover:underline flex items-center gap-1 px-2 py-0.5 rounded-[6px] hover:bg-[var(--color-primary-light)]/10 transition-colors cursor-pointer"
-                            >
-                              <Edit2 className="w-2.5 h-2.5" />
-                              <span>{isAr ? "تعديل" : "Edit"}</span>
-                            </button>
-                          </div>
-
-                          <div className="grid grid-cols-2 gap-2 text-[11px]">
-                            <div>
-                              <span className="block text-[10px] text-[var(--color-text-muted)]">{isAr ? "اسم المتجر:" : "Store Name:"}</span>
-                              <span className="font-semibold text-[var(--color-text-primary)] truncate block">{storeName}</span>
-                            </div>
-                            <div>
-                              <span className="block text-[10px] text-[var(--color-text-muted)]">{isAr ? "النطاق الفرعي:" : "Subdomain:"}</span>
-                              <span className="font-mono text-[10px] font-bold text-[var(--color-primary-light)] truncate block" dir="ltr">
-                                {formatStoreSlug(storeName)}.matager.com
+                          <div className="flex justify-between py-0.5">
+                            <span className="text-[var(--color-text-secondary)]">
+                              {isAr ? "دورة الفوترة والسعر" : "Billing & Price"}
+                            </span>
+                            <span className="font-bold text-[var(--color-primary-light)] font-ui">
+                              {tierPrice} {activeCurrencySymbol} {isAr ? "/ شهرياً" : "/ mo"}{" "}
+                              <span className="text-[9px] font-normal text-[var(--color-text-muted)]">
+                                (
+                                {modalBilling === "yearly"
+                                  ? isAr
+                                    ? "فاتورة سنوية"
+                                    : "billed yearly"
+                                  : isAr
+                                    ? "فاتورة شهرية"
+                                    : "billed monthly"}
+                                )
                               </span>
-                            </div>
-                            <div>
-                              <span className="block text-[10px] text-[var(--color-text-muted)]">{isAr ? "التصنيف والنشاط:" : "Category:"}</span>
-                              <span className="font-semibold text-[var(--color-text-primary)] truncate block capitalize">
-                                {isAr ? (CATEGORY_LABELS[category]?.ar || category) : (CATEGORY_LABELS[category]?.en || category)}
-                              </span>
-                            </div>
-                            <div>
-                              <span className="block text-[10px] text-[var(--color-text-muted)]">{isAr ? "قناة البيع والعملة:" : "Sales Channel & Currency:"}</span>
-                              <span className="font-semibold text-[var(--color-text-primary)] truncate block">
-                                {modalPricingMode === "pos_only"
-                                  ? (isAr ? "نقاط بيع وإدارة فقط" : "POS & Admin Only")
-                                  : catalogPosCount > 0
-                                    ? (isAr ? "متجر هجين + نقاط بيع" : "Hybrid Online & POS")
-                                    : (isAr ? "متجر إلكتروني فقط" : "Online Store")}{" "}
-                                • <span className="text-[var(--color-primary-light)] font-bold">{activeCountryObj.currency || "EGP"}</span>
-                              </span>
-                            </div>
+                            </span>
                           </div>
-                        </div>
-
-                        {/* Section 3: Branch & POS Setup */}
-                        <div className="p-3 rounded-[14px] bg-[var(--color-surface-elevated)] border border-[var(--color-border)] space-y-2">
-                          <div className="flex items-center justify-between pb-1.5 border-b border-[var(--color-border-subtle)]">
-                            <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--color-text-primary)]">
-                              <MapPin className="w-3.5 h-3.5 text-[var(--color-primary-light)]" />
-                              <span>{isAr ? "الفرع الرئيسي وأنظمة الكاشير" : "Branch & POS Setup"}</span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => setSignupStep(4)}
-                              className="text-[10px] font-bold text-[var(--color-primary-light)] hover:underline flex items-center gap-1 px-2 py-0.5 rounded-[6px] hover:bg-[var(--color-primary-light)]/10 transition-colors cursor-pointer"
-                            >
-                              <Edit2 className="w-2.5 h-2.5" />
-                              <span>{isAr ? "تعديل" : "Edit"}</span>
-                            </button>
+                          <div className="flex justify-between py-0.5">
+                            <span className="text-[var(--color-text-secondary)]">{isAr ? "اسم المتجر" : "Store"}</span>
+                            <span className="font-medium text-[var(--color-text-primary)]">{storeName || "My Store"}</span>
                           </div>
-
-                          <div className="space-y-1.5 text-[11px]">
-                            <div className="flex justify-between items-start gap-2">
-                              <span className="text-[10px] text-[var(--color-text-muted)] shrink-0">{isAr ? "عنوان الفرع الرئيسي:" : "Flagship Address:"}</span>
-                              <span className="font-semibold text-[var(--color-text-primary)] text-end truncate">
-                                {address ? `${address}, ` : ""}{city}, {country}
+                          <div className="flex justify-between py-0.5">
+                            <span className="text-[var(--color-text-secondary)]">{isAr ? "التصنيف" : "Category"}</span>
+                            <span className="font-medium text-[var(--color-text-primary)]">
+                              {CATEGORY_LABELS[category]?.[isAr ? "ar" : "en"] || category}
+                            </span>
+                          </div>
+                          <div className="flex justify-between py-0.5">
+                            <span className="text-[var(--color-text-secondary)]">{isAr ? "الموقع" : "Location"}</span>
+                            <div className="text-end">
+                              <span className="font-medium text-[var(--color-text-primary)] block">
+                                {city || (isAr ? "القاهرة" : "Cairo")},{" "}
+                                {isAr ? activeCountryObj.nameAr : activeCountryObj.name}
                               </span>
-                            </div>
-
-                            {locationUrl && (
-                              <div className="flex justify-between items-center gap-2">
-                                <span className="text-[10px] text-[var(--color-text-muted)] shrink-0">{isAr ? "رابط خرائط جوجل:" : "Google Maps Link:"}</span>
+                              {locationUrl && (
                                 <a
                                   href={locationUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="text-[10px] font-semibold text-[var(--color-primary-light)] hover:underline inline-flex items-center gap-1 truncate max-w-[200px]"
+                                  className="inline-flex items-center gap-1 text-[10px] text-[var(--color-primary-light)] hover:underline mt-0.5"
                                 >
-                                  <span>{isAr ? "عرض الإحداثيات على الخريطة" : "View on Google Maps"}</span>
-                                  <ExternalLink className="w-2.5 h-2.5 shrink-0" />
+                                  <MapPin className="w-3 h-3" />
+                                  <span>{isAr ? "خريطة جوجل" : "Google Maps"}</span>
+                                  <ExternalLink className="w-2.5 h-2.5" />
                                 </a>
-                              </div>
-                            )}
-
-                            <div className="flex justify-between items-center gap-2 pt-1 border-t border-[var(--color-border-subtle)]">
-                              <span className="text-[10px] text-[var(--color-text-muted)]">{isAr ? "أجهزة نقاط البيع (POS):" : "POS Terminals Count:"}</span>
-                              <span className="font-bold text-[var(--color-text-primary)]">
-                                {(modalPricingMode === "pos_only" ? posOnlyPosCount : catalogPosCount) > 0
-                                  ? `${modalPricingMode === "pos_only" ? posOnlyPosCount : catalogPosCount} ${isAr ? "نقاط بيع" : "terminals"}`
-                                  : (isAr ? "1 نقطة بيع متضمنة" : "1 POS Terminal included")}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Section 4: Subscription & Pricing */}
-                        <div className="p-3 rounded-[14px] bg-[var(--color-surface-elevated)] border border-[var(--color-border)] space-y-2">
-                          <div className="flex items-center justify-between pb-1.5 border-b border-[var(--color-border-subtle)]">
-                            <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--color-text-primary)]">
-                              <Sparkles className="w-3.5 h-3.5 text-[var(--color-primary-light)]" />
-                              <span>{isAr ? "الاشتراك والتسعير" : "Subscription & Pricing"}</span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => setSignupStep(1)}
-                              className="text-[10px] font-bold text-[var(--color-primary-light)] hover:underline flex items-center gap-1 px-2 py-0.5 rounded-[6px] hover:bg-[var(--color-primary-light)]/10 transition-colors cursor-pointer"
-                            >
-                              <Edit2 className="w-2.5 h-2.5" />
-                              <span>{isAr ? "تعديل" : "Edit"}</span>
-                            </button>
-                          </div>
-
-                          <div className="grid grid-cols-2 gap-2 text-[11px]">
-                            <div>
-                              <span className="block text-[10px] text-[var(--color-text-muted)]">{isAr ? "الباقة المختارة:" : "Selected Plan:"}</span>
-                              <span className="font-semibold text-[var(--color-text-primary)] capitalize block">
-                                {currentSelectedPlan.name} ({selectedPlan})
-                              </span>
-                            </div>
-                            <div>
-                              <span className="block text-[10px] text-[var(--color-text-muted)]">{isAr ? "نطاق المنتجات:" : "Volume Tier:"}</span>
-                              <span className="font-semibold text-[var(--color-text-primary)] block">
-                                {modalPricingMode === "pos_only" ? (isAr ? "كاشير وإدارة" : "POS Only") : expectedVolume}
-                              </span>
-                            </div>
-                          </div>
-
-                          <div className="p-2.5 rounded-[10px] bg-[var(--color-surface)] border border-[var(--color-border-subtle)] flex items-center justify-between mt-1">
-                            <div>
-                              <span className="block text-[10px] text-[var(--color-text-muted)] font-medium">
-                                {isAr ? "المبلغ المستحق للدفع (الخطوة 7):" : "Payable Amount (Step 7):"}
-                              </span>
-                              <span className="text-[10px] text-[var(--color-text-secondary)]">
-                                {modalBilling === "yearly"
-                                  ? (isAr ? "دورة اشتراك سنوية (خصم 10%)" : "Annual cycle (-10% discount)")
-                                  : (isAr ? "دورة اشتراك شهرية (30 يوم)" : "Monthly billing (30 days)")}
-                              </span>
-                            </div>
-                            <div className="text-end">
-                              <span className="text-base font-bold text-[var(--color-primary-light)] font-ui">
-                                {tierPrice} {activeCurrencySymbol}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Primary Action Button: Proceed to Payment */}
-                        <div className="pt-1">
-                          <button
-                            type="button"
-                            onClick={() => setSignupStep(7)}
-                            className="w-full py-2.5 px-4 rounded-[12px] bg-[var(--color-primary-light)] hover:opacity-95 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-md transition-all cursor-pointer"
-                          >
-                            <span>{isAr ? "التقدم للدفع وتفعيل المتجر (الخطوة 7)" : "Proceed to Payment (Step 7)"}</span>
-                            <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* STEP 7: DUAL-MODE KASHIER CHECKOUT (IFRAME OR HOSTED PAGE) */}
-                    {signupStep === 7 && (
-                      <div className="space-y-3">
-                        <div>
-                          <span className="text-[10px] font-ui text-[var(--color-text-muted)] tracking-wider font-bold block mb-0.5">
-                            {isAr ? "الخطوة 7: الدفع وتفعيل مساحة العمل" : "Step 7: Pay & Launch Workspace"}
-                          </span>
-                          <h2 className="font-heading text-lg sm:text-xl font-normal text-[var(--color-text-primary)]">
-                            {isAr ? "إتمام الاشتراك وتفعيل مساحة العمل" : "Pay & Launch your workspace"}
-                          </h2>
-                        </div>
-
-                        {/* Order & Pricing Summary Card */}
-                        <div className="p-3 rounded-[12px] bg-[var(--color-surface-elevated)] border border-[var(--color-border)] space-y-1.5 text-[11px]">
-                          <div className="flex justify-between items-center py-0.5">
-                            <span className="text-[var(--color-text-secondary)]">{isAr ? "المتجر والاشتراك:" : "Store & Plan:"}</span>
-                            <span className="font-semibold text-[var(--color-text-primary)]">
-                              {storeName || "My Store"}{" "}
-                              <span className="text-[10px] text-[var(--color-text-muted)] font-normal">
-                                ({modalPricingMode === "pos_only" ? "POS & Admin" : expectedVolume})
-                              </span>
-                            </span>
-                          </div>
-                          <div className="flex justify-between items-center py-0.5 border-t border-[var(--color-border-subtle)] pt-1.5">
-                            <span className="text-[var(--color-text-secondary)] font-medium">
-                              {isAr ? "المبلغ المستحق للدفع الآن:" : "Total Due Now:"}
-                            </span>
-                            <span className="text-base font-bold text-[var(--color-primary-light)] font-ui">
-                              {tierPrice} {activeCurrencySymbol}{" "}
-                              <span className="text-[9px] font-normal text-[var(--color-text-muted)]">
-                                ({modalBilling === "yearly" ? (isAr ? "سنوي" : "yearly") : (isAr ? "شهري" : "monthly")})
-                              </span>
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* Dual Checkout Method Tabs */}
-                        <div className="space-y-1.5">
-                          <label className="block text-[11px] font-semibold text-[var(--color-text-primary)]">
-                            {isAr ? "اختر طريقة الدفع عبر كاشير:" : "Choose Kashier Checkout Mode:"}
-                          </label>
-                          <div className="grid grid-cols-2 gap-2">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setCheckoutMode("iframe");
-                                if (!paymentSession && !isCreatingSession) {
-                                  initiateKashierSession("iframe");
-                                }
-                              }}
-                              className={`p-2.5 rounded-[12px] border text-start transition-all cursor-pointer flex flex-col justify-between ${
-                                checkoutMode === "iframe"
-                                  ? "border-[var(--color-primary-light)] bg-[var(--color-primary-light)]/10 text-[var(--color-text-primary)] shadow-sm"
-                                  : "border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-muted)] hover:border-[var(--color-border-hover)]"
-                              }`}
-                            >
-                              <div className="flex items-center justify-between w-full mb-1">
-                                <CreditCard className={`w-4 h-4 ${checkoutMode === "iframe" ? "text-[var(--color-primary-light)]" : ""}`} />
-                                {checkoutMode === "iframe" && (
-                                  <span className="w-2 h-2 rounded-full bg-[var(--color-primary-light)]" />
-                                )}
-                              </div>
-                              <div>
-                                <span className="block text-[11px] font-bold text-[var(--color-text-primary)]">
-                                  {isAr ? "الدفع المدمج (iFrame)" : "In-Modal (iFrame)"}
-                                </span>
-                                <span className="block text-[9px] text-[var(--color-text-secondary)] mt-0.5">
-                                  {isAr ? "ادفع مباشرة داخل النافذة" : "Pay securely in this window"}
-                                </span>
-                              </div>
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setCheckoutMode("page");
-                                if (!paymentSession && !isCreatingSession) {
-                                  initiateKashierSession("page");
-                                }
-                              }}
-                              className={`p-2.5 rounded-[12px] border text-start transition-all cursor-pointer flex flex-col justify-between ${
-                                checkoutMode === "page"
-                                  ? "border-[var(--color-primary-light)] bg-[var(--color-primary-light)]/10 text-[var(--color-text-primary)] shadow-sm"
-                                  : "border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-muted)] hover:border-[var(--color-border-hover)]"
-                              }`}
-                            >
-                              <div className="flex items-center justify-between w-full mb-1">
-                                <ExternalLink className={`w-4 h-4 ${checkoutMode === "page" ? "text-[var(--color-primary-light)]" : ""}`} />
-                                {checkoutMode === "page" && (
-                                  <span className="w-2 h-2 rounded-full bg-[var(--color-primary-light)]" />
-                                )}
-                              </div>
-                              <div>
-                                <span className="block text-[11px] font-bold text-[var(--color-text-primary)]">
-                                  {isAr ? "صفحة كاشير المستقلة" : "Hosted Checkout Page"}
-                                </span>
-                                <span className="block text-[9px] text-[var(--color-text-secondary)] mt-0.5">
-                                  {isAr ? "الانتقال لصفحة دفع خارجية" : "Open Kashier checkout tab"}
-                                </span>
-                              </div>
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* Error Alert with Retry Action */}
-                        {(paymentError || signupLaunchError) && (
-                          <div className="p-3 rounded-[10px] border border-[var(--color-status-red)]/30 bg-[var(--color-status-red-bg)] text-[var(--color-status-red)] text-xs flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 overflow-hidden">
-                              <AlertCircle className="w-4 h-4 shrink-0" />
-                              <span className="truncate">{paymentError || signupLaunchError}</span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => initiateKashierSession(checkoutMode)}
-                              disabled={isCreatingSession}
-                              className="px-2.5 py-1 rounded-[6px] bg-[var(--color-status-red)] text-white text-[10px] font-bold shrink-0 hover:opacity-90 disabled:opacity-50"
-                            >
-                              {isAr ? "إعادة المحاولة" : "Retry"}
-                            </button>
-                          </div>
-                        )}
-
-                        {/* Active Verification Spinner Banner */}
-                        {isVerifyingPayment && (
-                          <div className="p-3 rounded-[12px] bg-gradient-to-r from-blue-600/15 via-blue-500/20 to-blue-600/15 border border-blue-500/30 text-blue-400 text-xs flex items-center justify-center gap-2.5 animate-pulse">
-                            <RefreshCw className="w-4 h-4 animate-spin text-blue-400" />
-                            <span className="font-semibold">
-                              {isAr
-                                ? "تم استلام الدفع! جارِ تفعيل متجرك وحفظ بيانات الاشتراك في قاعدة البيانات..."
-                                : "Payment received! Provisioning store and activating database records..."}
-                            </span>
-                          </div>
-                        )}
-
-                        {/* MODE 1: EMBEDDED IFRAME CHECKOUT */}
-                        {checkoutMode === "iframe" && (
-                          <div className="space-y-2">
-                            {isCreatingSession ? (
-                              <div className="h-[480px] rounded-[16px] border border-[var(--color-border)] bg-[var(--color-surface)] flex flex-col items-center justify-center p-6 text-center space-y-3">
-                                <div className="w-10 h-10 border-3 border-[var(--color-primary-light)]/20 border-t-[var(--color-primary-light)] rounded-full animate-spin" />
-                                <div className="space-y-1">
-                                  <div className="text-xs font-bold text-[var(--color-text-primary)]">
-                                    {isAr ? "جارِ تهيئة نافذة الدفع المباشر..." : "Preparing secure Kashier payment window..."}
-                                  </div>
-                                  <div className="text-[10px] text-[var(--color-text-muted)]">
-                                    {isAr ? "تشفير بنكي 256-bit عبر كاشير" : "256-bit SSL encrypted gateway"}
-                                  </div>
-                                </div>
-                              </div>
-                            ) : paymentSession?.sessionUrl ? (
-                              <div className="space-y-2">
-                                <div className="relative w-full rounded-[16px] overflow-hidden border border-[var(--color-border)] shadow-inner bg-white">
-                                  <iframe
-                                    src={paymentSession.sessionUrl}
-                                    className="w-full h-[520px] sm:h-[550px] border-0"
-                                    title="Kashier Payment Gateway"
-                                    allow="payment *"
-                                  />
-                                </div>
-                                <div className="flex items-center justify-between text-[10px] text-[var(--color-text-muted)] px-1">
-                                  <div className="flex items-center gap-1">
-                                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                                    <span>{isAr ? "بوابة كاشير المعتمدة (وضع تجريبي)" : "Kashier Verified Gateway (Test Mode)"}</span>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      window.open(paymentSession.sessionUrl, "_blank");
-                                      setHostedPageOpened(true);
-                                    }}
-                                    className="text-[var(--color-primary-light)] hover:underline flex items-center gap-1 font-medium"
-                                  >
-                                    <span>{isAr ? "فتح في نافذة جديدة" : "Open in new window"}</span>
-                                    <ExternalLink className="w-2.5 h-2.5" />
-                                  </button>
-                                </div>
-                              </div>
-                            ) : (
-                              <div className="p-6 rounded-[16px] border border-[var(--color-border)] bg-[var(--color-surface)] text-center space-y-3">
-                                <CreditCard className="w-8 h-8 text-[var(--color-primary-light)] mx-auto opacity-70" />
-                                <div>
-                                  <h4 className="text-xs font-bold text-[var(--color-text-primary)]">
-                                    {isAr ? "جاهز لبدء الدفع المدمج" : "Ready for Embedded Checkout"}
-                                  </h4>
-                                  <p className="text-[10px] text-[var(--color-text-muted)] mt-0.5">
-                                    {isAr
-                                      ? "اضغط الزر أدناه لتوليد جلسة الدفع وعرض بطاقات الائتمان"
-                                      : "Click below to initialize the embedded payment window"}
-                                  </p>
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={() => initiateKashierSession("iframe")}
-                                  disabled={isCreatingSession}
-                                  className="btn-theme-primary px-4 py-2 rounded-[10px] text-xs font-bold mx-auto flex items-center gap-2"
-                                >
-                                  <Lock className="w-3.5 h-3.5" />
-                                  <span>{isAr ? "بدء جلسة الدفع (iFrame)" : "Start iFrame Payment"}</span>
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        )}
-
-                        {/* MODE 2: HOSTED CHECKOUT PAGE */}
-                        {checkoutMode === "page" && (
-                          <div className="p-4 rounded-[16px] border border-[var(--color-border)] bg-[var(--color-surface)] space-y-3 text-center">
-                            <div className="w-12 h-12 rounded-2xl bg-[var(--color-primary-light)]/10 border border-[var(--color-primary-light)]/20 text-[var(--color-primary-light)] flex items-center justify-center mx-auto shadow-sm">
-                              <ExternalLink className="w-6 h-6" />
-                            </div>
-
-                            <div className="space-y-1">
-                              <h4 className="text-sm font-bold text-[var(--color-text-primary)]">
-                                {isAr ? "صفحة الدفع الآمنة عبر كاشير" : "Official Kashier Payment Page"}
-                              </h4>
-                              <p className="text-[11px] text-[var(--color-text-secondary)] max-w-sm mx-auto leading-relaxed">
-                                {isAr
-                                  ? "سيتم فتح صفحة الدفع الرسمية لكاشير في نافذة مستقلة لإتمام المعاملة، وسيتم تحديث مساحة عملك وتفعيل المتجر تلقائياً بمجرد إتمام العملية بنجاح."
-                                  : "Kashier hosted payment page will open in a separate window. Once completed, your store will activate automatically."}
-                              </p>
-                            </div>
-
-                            <div className="p-2.5 rounded-[10px] bg-[var(--color-surface-elevated)] border border-[var(--color-border-subtle)] flex items-center justify-between text-xs font-ui">
-                              <span className="text-[var(--color-text-muted)]">{isAr ? "المبلغ المستحق:" : "Amount to pay:"}</span>
-                              <span className="font-bold text-[var(--color-primary-light)]">
-                                {tierPrice} {activeCurrencySymbol}
-                              </span>
-                            </div>
-
-                            <div className="pt-1 flex flex-col sm:flex-row items-center justify-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (paymentSession?.sessionUrl) {
-                                    setHostedPageOpened(true);
-                                    window.open(paymentSession.sessionUrl, "_blank");
-                                  } else {
-                                    initiateKashierSession("page");
-                                  }
-                                }}
-                                disabled={isCreatingSession}
-                                className="w-full sm:w-auto px-5 py-2.5 rounded-[10px] bg-[var(--color-primary-light)] hover:bg-[var(--color-primary-light)]/90 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-md transition-all disabled:opacity-50"
-                              >
-                                {isCreatingSession ? (
-                                  <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                                ) : (
-                                  <ExternalLink className="w-3.5 h-3.5" />
-                                )}
-                                <span>
-                                  {hostedPageOpened
-                                    ? isAr
-                                      ? "إعادة فتح صفحة الدفع"
-                                      : "Reopen Kashier Page"
-                                    : isAr
-                                    ? "ادفع وأطلق مساحة عملك"
-                                    : "Pay & Launch Your Workspace"}
-                                </span>
-                              </button>
-
-                              {hostedPageOpened && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleSignupNext()}
-                                  disabled={isVerifyingPayment}
-                                  className="w-full sm:w-auto px-4 py-2.5 rounded-[10px] border border-[var(--color-border)] bg-[var(--color-surface-elevated)] text-[var(--color-text-primary)] hover:bg-[var(--color-surface-hover)] text-xs font-semibold flex items-center justify-center gap-2 transition-all disabled:opacity-50"
-                                >
-                                  <RefreshCw className={`w-3.5 h-3.5 ${isVerifyingPayment ? "animate-spin" : ""}`} />
-                                  <span>{isAr ? "تحقق من حالة الدفع الآن" : "Verify Payment Status"}</span>
-                                </button>
                               )}
                             </div>
-
-                            {hostedPageOpened && (
-                              <div className="p-2.5 rounded-[10px] bg-blue-500/10 border border-blue-500/20 text-blue-400 text-[10px] flex items-center justify-center gap-2">
-                                <span className="w-2 h-2 rounded-full bg-blue-400 animate-ping" />
-                                <span>
-                                  {isAr
-                                    ? "بانتظار إتمام العملية في صفحة كاشير... جاري الفحص التلقائي"
-                                    : "Awaiting checkout completion on Kashier page... checking automatically"}
-                                </span>
-                              </div>
-                            )}
                           </div>
-                        )}
-
-                        {/* Sandbox Test Mode Simulation Trigger */}
-                        <div className="pt-1.5 flex items-center justify-between text-[10px] text-[var(--color-text-muted)] border-t border-[var(--color-border-subtle)]">
-                          <span className="flex items-center gap-1 font-mono">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                            <span>Kashier Sandbox</span>
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleConfirmPaymentSuccess({
-                                transactionId: `TXN_SIMULATED_${Date.now()}`,
-                                orderId: paymentSession?.orderId || `sub_${Date.now()}`,
-                                storeId: paymentSession?.storeId || `store_${Date.now()}`,
-                              })
-                            }
-                            className="font-semibold text-[var(--color-primary-light)] hover:underline flex items-center gap-1 text-[10px]"
-                            title="Instant verification for developer and QA testing"
-                          >
-                            <Sparkles className="w-3 h-3 text-[var(--color-primary-light)]" />
-                            <span>{isAr ? "محاكاة نجاح الدفع (تجريبي)" : "Simulate Payment Success (Test)"}</span>
-                          </button>
                         </div>
                       </div>
                     )}
 
-                    {/* Navigation with Smooth Integrated Progress & Next-Step Hint */}
-                    <div className="flex items-center justify-between gap-3 pt-2.5 border-t border-[var(--color-border)]">
+                    {/* Navigation */}
+                    <div className="flex items-center justify-between pt-2 border-t border-[var(--color-border)]">
                       {signupStep > 1 ? (
-                        <button type="button" onClick={handleSignupBack} className="msm-back text-xs py-2 shrink-0">
+                        <button type="button" onClick={handleSignupBack} className="msm-back text-xs py-2">
                           <ArrowLeft className="w-3 h-3 rtl:rotate-180" />
                           <span>{isAr ? "السابق" : "Back"}</span>
                         </button>
@@ -3038,72 +2002,29 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         <div />
                       )}
 
-                      <motion.button
+                      <button
                         type="button"
                         onClick={handleSignupNext}
-                        disabled={!canAdvanceCurrentStep}
-                        whileTap={canAdvanceCurrentStep && !prefersReducedMotion ? { scale: 0.985 } : undefined}
-                        className="msm-next relative overflow-hidden text-xs py-2.5 px-4 flex items-center gap-2.5"
+                        disabled={!isSignupStepValid() || isLaunching}
+                        className="msm-next text-xs py-2 px-4"
                       >
-                        {canAdvanceCurrentStep && !prefersReducedMotion && (
-                          <motion.span
-                            aria-hidden="true"
-                            initial={{ x: "-100%" }}
-                            animate={{ x: "200%" }}
-                            transition={{
-                              repeat: Infinity,
-                              repeatDelay: 2.6,
-                              duration: 1.4,
-                              ease: "easeInOut",
-                            }}
-                            className="pointer-events-none absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-white/15 to-transparent -skew-x-12"
-                          />
-                        )}
-
-                        {isLaunching || isCreatingSession || isVerifyingPayment ? (
+                        {isLaunching ? (
                           <span className="inline-block w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin" />
                         ) : (
                           <>
-                            <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-full bg-white/15 text-[10px] font-mono font-semibold leading-none tabular-nums">
-                              {signupStep}/{TOTAL_SIGNUP_STEPS}
+                            <span>
+                              {signupStep === 6
+                                ? isAr
+                                  ? "ادفع وأطلق مساحة عملك"
+                                  : "Pay & Launch your workspace"
+                                : isAr
+                                  ? "المتابعة"
+                                  : "Continue"}
                             </span>
-
-                            <AnimatePresence mode="wait" initial={false}>
-                              <motion.span
-                                key={signupStep}
-                                initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 4 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
-                                transition={{ duration: prefersReducedMotion ? 0 : 0.18, ease: STEP_EASE }}
-                                className="font-medium whitespace-nowrap"
-                              >
-                                {nextStepLabel}
-                              </motion.span>
-                            </AnimatePresence>
-
-                            <ArrowRight
-                              className={`w-3.5 h-3.5 rtl:rotate-180 transition-transform duration-200 ${canAdvanceCurrentStep ? "group-hover:translate-x-0.5" : ""
-                                }`}
-                            />
+                            <ArrowRight className="w-3 h-3 rtl:rotate-180" />
                           </>
                         )}
-
-                        <span
-                          aria-hidden="true"
-                          className="pointer-events-none absolute inset-x-0 bottom-0 h-[2.5px] bg-black/20"
-                        >
-                          <motion.span
-                            className="block h-full bg-white/85 rounded-full"
-                            initial={false}
-                            animate={{ width: `${stepProgressPercent}%` }}
-                            transition={
-                              prefersReducedMotion
-                                ? { duration: 0 }
-                                : { type: "spring", stiffness: 260, damping: 28 }
-                            }
-                          />
-                        </span>
-                      </motion.button>
+                      </button>
                     </div>
 
                     <div className="pt-2 text-center border-t border-[var(--color-border-subtle)]">

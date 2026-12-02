@@ -50,11 +50,6 @@ export function useStoreOwnerData(customUid?: string) {
       price: 0,
       currency: "EGP",
       end_date: "",
-      volume_tier: "",
-      order_id: "",
-      billing_cycle: "monthly",
-      provider: "kashier",
-      paid_at: "",
     },
     orders: [],
     products: [],
@@ -87,14 +82,12 @@ export function useStoreOwnerData(customUid?: string) {
     const cleanUid = uid.replace(/^store_/, "");
     const storeIdFull = uid.startsWith("store_") ? uid : `store_${uid}`;
 
-    // Reference primary nodes: stores/<cleanUid>, stores/<storeIdFull>, store/<cleanUid>, storeowner/<cleanUid>, client/<cleanUid>, subscriptions/<storeIdFull>
+    // Reference primary nodes: stores/<cleanUid>, stores/<storeIdFull>, store/<cleanUid>, storeowner/<cleanUid>, client/<cleanUid>
     const storeRef = rtdbRef(rtdb, `stores/${cleanUid}`);
     const storeFullRef = rtdbRef(rtdb, `stores/${storeIdFull}`);
     const storeAltRef = rtdbRef(rtdb, `store/${cleanUid}`);
     const storeOwnerRef = rtdbRef(rtdb, `storeowner/${cleanUid}`);
     const clientRef = rtdbRef(rtdb, `client/${cleanUid}`);
-    const subRef = rtdbRef(rtdb, `subscriptions/${storeIdFull}`);
-    const subCleanRef = rtdbRef(rtdb, `subscriptions/${cleanUid}`);
 
     let activeData: any = null;
 
@@ -299,88 +292,12 @@ export function useStoreOwnerData(customUid?: string) {
       }
     }, (err) => console.warn("RTDB client listener error:", err));
 
-    // Subscription snapshot handler for live Kashier updates
-    const handleSubscriptionSnapshot = (snapVal: any) => {
-      if (!snapVal || typeof snapVal !== "object") return;
-      // Unpack dictionary if subscriptions are nested as subscriptions/<uid>/<subRecordId>
-      const target: any =
-        !snapVal.status && !snapVal.plan_id && !snapVal.price
-          ? Object.values(snapVal).pop() || snapVal
-          : snapVal;
-      if (!target || typeof target !== "object") return;
-
-      setState((prev) => ({
-        ...prev,
-        subscription: {
-          plan_id:
-            target.planId ||
-            target.plan_id ||
-            target.selectedPlan ||
-            prev.subscription.plan_id ||
-            "starter",
-          status: target.status || target.payment_status || prev.subscription.status || "Active",
-          price:
-            Number(target.amount) ||
-            Number(target.price) ||
-            prev.subscription.price ||
-            0,
-          currency: target.currency || prev.subscription.currency || "EGP",
-          end_date:
-            target.endDate ||
-            target.end_date ||
-            prev.subscription.end_date ||
-            "",
-          volume_tier:
-            target.volume_tier ||
-            target.planId ||
-            prev.subscription.volume_tier ||
-            "",
-          order_id:
-            target.orderId ||
-            target.order_id ||
-            target.id ||
-            prev.subscription.order_id ||
-            "",
-          billing_cycle:
-            target.billingCycle ||
-            target.billing_cycle ||
-            prev.subscription.billing_cycle ||
-            "monthly",
-          provider:
-            target.provider || prev.subscription.provider || "kashier",
-          paid_at:
-            target.paidAt ||
-            target.paid_at ||
-            prev.subscription.paid_at ||
-            "",
-        },
-      }));
-    };
-
-    onValue(
-      subRef,
-      (snap) => {
-        if (snap.exists()) handleSubscriptionSnapshot(snap.val());
-      },
-      (err) => console.warn("RTDB subscription listener error:", err)
-    );
-
-    onValue(
-      subCleanRef,
-      (snap) => {
-        if (snap.exists()) handleSubscriptionSnapshot(snap.val());
-      },
-      (err) => console.warn("RTDB subscription clean listener error:", err)
-    );
-
     return () => {
       off(storeRef);
       off(storeFullRef);
       off(storeAltRef);
       off(storeOwnerRef);
       off(clientRef);
-      off(subRef);
-      off(subCleanRef);
     };
   }, [uid]);
 

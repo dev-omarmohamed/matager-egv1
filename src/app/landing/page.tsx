@@ -224,12 +224,7 @@ export default function LandingPage() {
           initialRole={authRole}
           initialPlanOptions={initialPlanOptions}
           onOpenEnterpriseContact={handleOpenEnterpriseContact}
-          onClose={() => {
-            setAuthModalOpen(false);
-            if (typeof window !== "undefined" && window.location.search.includes("auth=")) {
-              window.history.replaceState(null, "", window.location.pathname);
-            }
-          }}
+          onClose={() => setAuthModalOpen(false)}
         />
 
         {/* Universal App Download Modal */}

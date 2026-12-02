@@ -3,7 +3,7 @@
  *
  * Constructs the canonical Firebase Realtime Database schema for Store Owners:
  * - stores/<uid>: Complete store node (branches, orders, payments, products, subscription, storeconfig)
- * - subscriptions/<uid>: Isolated subscription node with plan details and pricing
+ * - subscription/<uid>: Isolated subscription node with plan details and pricing
  * - client/<uid>: Isolated store owner identity and KYC details
  * - shopper: Global customer shopping directory initialized node
  * - <uid>: Root fallback node for backward-compatibility
@@ -40,18 +40,6 @@ export interface BuildRTDBPayloadInput {
   };
   selected_plan?: string;
   plan?: string;
-  payment_record?: {
-    id?: string;
-    orderId?: string;
-    amount?: number | string;
-    currency?: string;
-    status?: string;
-    paymentStatus?: string;
-    transactionId?: string;
-    paidAt?: string;
-    plan?: string;
-    callbackParams?: Record<string, any>;
-  };
 }
 
 export interface RTDBStoreOwnerOutput {
@@ -179,43 +167,8 @@ export function buildStoreOwnerRTDBPayload(
     return acc + count;
   }, 0);
 
-  // 1. Resolve payment reference and key
-  const rawOrderId =
-    rawInput.payment_record?.orderId ||
-    rawInput.payment_record?.id ||
-    `SUB-${Date.now()}`;
-
-  const cleanPaymentRef = rawOrderId
-    .replace(/^pay_/, "")
-    .replace(/^sub_/, "")
-    .replace(/[^a-zA-Z0-9_-]/g, "_");
-
-  const paymentKey = `pay_${cleanPaymentRef || Date.now()}`;
+  // 1. Subscription Record for this billing cycle (stored as individual record under subscription/<uid>/<subRecordId>)
   const subRecordId = rawInput.subscription_record_id || "sub_1";
-  const transactionId =
-    rawInput.payment_record?.transactionId ||
-    `TXN_${Date.now()}`;
-
-  const paymentRecordItem = {
-    amount:
-      typeof rawInput.payment_record?.amount === "number"
-        ? rawInput.payment_record.amount
-        : Number(rawInput.payment_record?.amount) || tierPrice,
-    created_at: rawInput.payment_record?.paidAt || nowIso,
-    currency: rawInput.payment_record?.currency || currency,
-    customer_email: email,
-    customer_name: ownerName,
-    id: paymentKey,
-    order_id: rawOrderId,
-    plan_id: plan,
-    provider: "kashier",
-    purpose: "subscription",
-    status: "Paid",
-    store_id: storeId,
-    subscription_id: subRecordId,
-    transaction_id: transactionId,
-    uid: uid,
-  };
 
   const singleSubscriptionRecord = {
     created_at: nowIso,
@@ -223,7 +176,6 @@ export function buildStoreOwnerRTDBPayload(
     cycle_number: 1,
     end_date: rawInput.subscription?.end_date || thirtyDaysLater,
     id: subRecordId,
-    payment_id: paymentKey,
     payment_status: "Paid",
     plan_id: plan,
     price: tierPrice,
@@ -234,7 +186,7 @@ export function buildStoreOwnerRTDBPayload(
     volume_tier: expectedVolume,
   };
 
-  // Node map under subscriptions/<uid> containing each monthly record
+  // Node map under subscription/<uid> containing each monthly record
   const subscriptionNode: Record<string, any> = {
     [subRecordId]: singleSubscriptionRecord,
   };
@@ -273,23 +225,18 @@ export function buildStoreOwnerRTDBPayload(
       pos_count: totalPosCount,
       total: Object.keys(branchesMap).length,
     },
-    discounts: {
-      _initialized: true,
-    },
     orders: {
       _initialized: true,
       total: 0,
     },
     payments: {
       _initialized: true,
-      total: 1,
-      [paymentKey]: paymentRecordItem,
+      total: 0,
     },
     products: {
       _initialized: true,
       total: 0,
     },
-    storeconfig: storeConfigNode,
     subscription: {
       currency: singleSubscriptionRecord.currency,
       end_date: singleSubscriptionRecord.end_date,
@@ -299,9 +246,7 @@ export function buildStoreOwnerRTDBPayload(
       status: singleSubscriptionRecord.status,
       volume_tier: singleSubscriptionRecord.volume_tier,
     },
-    team: {
-      _initialized: true,
-    },
+    storeconfig: storeConfigNode,
   };
 
   // 4. Client Node under client/<uid>
@@ -323,11 +268,11 @@ export function buildStoreOwnerRTDBPayload(
     _initialized: true,
   };
 
-  // Multi-path dictionary for atomic RTDB PATCH update (stores/<uid>, subscriptions/<uid>/<subRecordId>, client/<uid>, shopper)
-  // Root /<uid>, /payments, /pending_registrations, /subscriptions_by_order are explicitly excluded
+  // Multi-path dictionary for atomic RTDB PATCH update (stores/<uid>, subscription/<uid>/<subRecordId>, client/<uid>, shopper)
+  // Root /<uid> is explicitly excluded so store data only lives in stores/<uid>
   const multiPathPayload: Record<string, any> = {
     [`stores/${uid}`]: storeNode,
-    [`subscriptions/${uid}/${subRecordId}`]: singleSubscriptionRecord,
+    [`subscription/${uid}/${subRecordId}`]: singleSubscriptionRecord,
     [`client/${uid}`]: clientNode,
     [`shopper/_initialized`]: true,
   };
