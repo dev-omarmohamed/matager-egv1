@@ -53,11 +53,7 @@ export const Panel: React.FC<PanelProps> = ({
           <span className="text-sm sm:text-base font-bold font-heading text-[var(--color-text-primary)] truncate">
             {title}
           </span>
-          {badge !== undefined && badge !== null && (
-            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full shrink-0 bg-[var(--color-surface-elevated)] border border-[var(--color-border-subtle)] text-[var(--color-text-muted)]">
-              {badge}
-            </span>
-          )}
+
           {meta}
         </span>
         {subtitle && (
@@ -145,9 +141,8 @@ export function PanelTabs<T extends string>({ tabs, active, onChange, className 
             role="tab"
             aria-selected={isActive}
             onClick={() => onChange(tab.id)}
-            className={`relative shrink-0 px-3 py-2.5 flex items-center gap-1.5 text-xs font-bold font-ui transition-colors rounded-t-lg ${focusRing} ${
-              isActive ? "text-[var(--color-primary-light)]" : "text-[var(--color-text-muted)]"
-            }`}
+            className={`relative shrink-0 px-3 py-2.5 flex items-center gap-1.5 text-xs font-bold font-ui transition-colors rounded-t-lg ${focusRing} ${isActive ? "text-[var(--color-primary-light)]" : "text-[var(--color-text-muted)]"
+              }`}
           >
             {tab.icon && <i className={`bi ${tab.icon} text-[13px]`} aria-hidden="true" />}
             <span>{tab.label}</span>
@@ -157,9 +152,8 @@ export function PanelTabs<T extends string>({ tabs, active, onChange, className 
               </span>
             )}
             <span
-              className={`absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-[var(--color-primary-light)] origin-center transition-transform duration-200 ${
-                isActive ? "scale-x-100" : "scale-x-0"
-              }`}
+              className={`absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-[var(--color-primary-light)] origin-center transition-transform duration-200 ${isActive ? "scale-x-100" : "scale-x-0"
+                }`}
             />
           </button>
         );

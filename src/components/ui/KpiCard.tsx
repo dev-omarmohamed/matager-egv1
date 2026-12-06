@@ -44,7 +44,7 @@ export const KpiCard: React.FC<KpiCardProps> = ({
 
   return (
     <div
-      className={`glass-panel p-5 rounded-[20px] bg-[var(--color-glass-card-bg)] border border-[var(--color-glass-card-border)] shadow-[var(--shadow-glass-card)] transition-all duration-200 hover:-translate-y-[1px] relative overflow-hidden group ${className}`}
+      className={`glass-panel p-5 rounded-[20px] bg-[var(--color-glass-card-bg)] border border-[var(--color-glass-card-border)] shadow-[var(--shadow-glass-card)] transition-all duration-200 relative overflow-hidden group ${className}`}
     >
       <div className="flex justify-between items-start gap-2 mb-2">
         <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--color-text-muted)] font-subtitle">
@@ -61,16 +61,14 @@ export const KpiCard: React.FC<KpiCardProps> = ({
             {value}
           </span>
           <span
-            className={`text-xs font-bold font-ui flex items-center gap-0.5 ${
-              isPositive
+            className={`text-xs font-bold font-ui flex items-center gap-0.5 ${isPositive
                 ? "text-[var(--color-status-green)]"
                 : "text-[var(--color-status-red)]"
-            }`}
+              }`}
           >
             <i
-              className={`bi ${
-                isPositive ? "bi-arrow-up-right" : "bi-arrow-down-right"
-              } text-[10px]`}
+              className={`bi ${isPositive ? "bi-arrow-up-right" : "bi-arrow-down-right"
+                } text-[10px]`}
             />
             {delta}
           </span>

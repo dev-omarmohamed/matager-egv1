@@ -72,7 +72,7 @@ export interface SubscriptionPlan {
   created_at: string;
 }
 
-export interface Subscription {
+export interface Subscriptions {
   id: string;
   store_id: string;
   plan_id: string;
@@ -82,6 +82,8 @@ export interface Subscription {
   current_period_end: string;
   created_at: string;
 }
+
+export type Subscription = Subscriptions;
 
 // --- POS & Retail Operations ---
 

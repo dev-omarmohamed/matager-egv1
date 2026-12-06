@@ -13,6 +13,7 @@ export type CrudEntity =
   | "pos_node"
   | "team_member"
   | "customer"
+  | "tracking"
   | "custom";
 
 export interface CrudFieldConfig {
@@ -52,6 +53,7 @@ const ENTITY_ICONS: Record<string, string> = {
   team_member: "bi-people",
   customer: "bi-person",
   custom: "bi-info-circle",
+  tracking: "bi-bullseye",
 };
 
 const ENTITY_LABELS: Record<string, { en: string; ar: string }> = {
@@ -62,6 +64,7 @@ const ENTITY_LABELS: Record<string, { en: string; ar: string }> = {
   team_member: { en: "Team Member", ar: "عضو فريق" },
   customer: { en: "Customer", ar: "عميل" },
   custom: { en: "Record", ar: "سجل" },
+  tracking: { en: "Tracking Pixel", ar: "بيكسل التتبع" },
 };
 
 const EXIT_MS = 280;
@@ -271,9 +274,8 @@ export const DashboardCrudModal: React.FC<DashboardCrudModalProps> = ({
       <div
         onClick={onClose}
         aria-hidden="true"
-        className={`absolute inset-0 bg-black/55 backdrop-blur-sm transition-opacity duration-300 motion-reduce:transition-none touch-none overscroll-none ${
-          shown ? "opacity-100" : "opacity-0"
-        }`}
+        className={`absolute inset-0 bg-black/55 backdrop-blur-sm transition-opacity duration-300 motion-reduce:transition-none touch-none overscroll-none ${shown ? "opacity-100" : "opacity-0"
+          }`}
       />
 
       {/* Sheet: bottom sheet on phones, side drawer from >= md (flips automatically in RTL) */}
@@ -343,138 +345,138 @@ export const DashboardCrudModal: React.FC<DashboardCrudModalProps> = ({
           ) : (
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5 space-y-4 custom-scrollbar">
               {isDelete ? (
-              <div className="p-4 rounded-2xl space-y-2.5 bg-[var(--color-status-red-bg)] border border-[var(--color-status-red-border)]">
-                <div className="flex items-center gap-2 text-sm font-bold text-[var(--color-status-red)]">
-                  <i className="bi bi-exclamation-triangle" />
-                  <span>{tr("Warning: This action is permanent", "تحذير: هذا الإجراء دائم")}</span>
-                </div>
-                <p className="text-xs text-[var(--color-text-secondary)] leading-relaxed">{defaultDesc}</p>
-                {Object.keys(initialData).length > 0 && (
-                  <div className="p-3 rounded-xl text-xs bg-[var(--color-surface)] border border-[var(--color-border)]">
-                    <div className="font-semibold text-[var(--color-text-primary)] break-words">
-                      {initialData.name || initialData.title || initialData.code || initialData.id}
-                    </div>
-                    {initialData.id && (
-                      <div dir="ltr" className="text-[10px] text-[var(--color-text-muted)] font-mono mt-0.5 text-start">
-                        ID: {initialData.id}
-                      </div>
-                    )}
+                <div className="p-4 rounded-2xl space-y-2.5 bg-[var(--color-status-red-bg)] border border-[var(--color-status-red-border)]">
+                  <div className="flex items-center gap-2 text-sm font-bold text-[var(--color-status-red)]">
+                    <i className="bi bi-exclamation-triangle" />
+                    <span>{tr("Warning: This action is permanent", "تحذير: هذا الإجراء دائم")}</span>
                   </div>
-                )}
-              </div>
-            ) : mode === "view" ? (
-              fields.length > 0 ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {fields.map((f) => {
-                    const val = formData[f.name];
-                    return (
-                      <div
-                        key={f.name}
-                        className="p-3 rounded-xl space-y-1 bg-[var(--color-surface-elevated)] border border-[var(--color-border-subtle)]"
-                      >
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--color-text-muted)] font-subtitle">
-                          {f.label}
-                        </span>
-                        <div className="text-xs font-semibold text-[var(--color-text-primary)] break-words">
-                          {val === undefined || val === null || val === ""
-                            ? "—"
-                            : typeof val === "boolean"
-                            ? val
-                              ? tr("Yes", "نعم")
-                              : tr("No", "لا")
-                            : String(val)}
+                  <p className="text-xs text-[var(--color-text-secondary)] leading-relaxed">{defaultDesc}</p>
+                  {Object.keys(initialData).length > 0 && (
+                    <div className="p-3 rounded-xl text-xs bg-[var(--color-surface)] border border-[var(--color-border)]">
+                      <div className="font-semibold text-[var(--color-text-primary)] break-words">
+                        {initialData.name || initialData.title || initialData.code || initialData.id}
+                      </div>
+                      {initialData.id && (
+                        <div dir="ltr" className="text-[10px] text-[var(--color-text-muted)] font-mono mt-0.5 text-start">
+                          ID: {initialData.id}
                         </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="p-4 rounded-xl text-xs space-y-2 bg-[var(--color-surface-elevated)] border border-[var(--color-border-subtle)]">
-                  {Object.entries(initialData).map(([k, v]) => (
-                    <div key={k} className="flex justify-between gap-3 pb-1.5 border-b border-[var(--color-border-subtle)] last:border-0">
-                      <span className="text-[var(--color-text-muted)] capitalize">{k.replace(/_/g, " ")}</span>
-                      <span className="font-semibold text-[var(--color-text-primary)] text-end break-words">
-                        {typeof v === "object" ? JSON.stringify(v) : String(v)}
-                      </span>
+                      )}
                     </div>
-                  ))}
+                  )}
                 </div>
-              )
-            ) : (
-              fields.map((field) => {
-                const value = formData[field.name] ?? "";
-                const disabled = field.disabled || isBusy;
-                return (
-                  <div key={field.name} className="space-y-1.5">
-                    {field.type !== "checkbox" && (
-                      <label className="block text-xs font-bold text-[var(--color-text-primary)] font-subtitle">
-                        {field.label}
-                        {field.required && <span className="text-[var(--color-status-red)] ms-1">*</span>}
-                      </label>
-                    )}
-
-                    {field.type === "textarea" ? (
-                      <textarea
-                        rows={3}
-                        value={value}
-                        onChange={(e) => setField(field.name, e.target.value)}
-                        placeholder={field.placeholder}
-                        disabled={disabled}
-                        required={field.required}
-                        className={`${inputCls} resize-none`}
-                      />
-                    ) : field.type === "select" ? (
-                      <select
-                        value={value}
-                        onChange={(e) => setField(field.name, e.target.value)}
-                        disabled={disabled}
-                        required={field.required}
-                        className={inputCls}
-                      >
-                        {field.options?.map((opt) => (
-                          <option key={String(opt.value)} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    ) : field.type === "checkbox" ? (
-                      <label className="flex items-center gap-2 text-xs text-[var(--color-text-secondary)] cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={Boolean(value)}
-                          onChange={(e) => setField(field.name, e.target.checked)}
-                          disabled={disabled}
-                          className="w-4 h-4 rounded accent-[var(--color-primary-light)]"
-                        />
-                        <span>{field.placeholder || field.label}</span>
-                      </label>
-                    ) : (
-                      <input
-                        type={field.type || "text"}
-                        inputMode={field.type === "number" ? "decimal" : undefined}
-                        dir={field.type === "email" || field.type === "tel" ? "ltr" : undefined}
-                        value={value}
-                        onChange={(e) =>
-                          setField(
-                            field.name,
-                            field.type === "number" ? (e.target.value === "" ? "" : Number(e.target.value)) : e.target.value
-                          )
-                        }
-                        placeholder={field.placeholder}
-                        disabled={disabled}
-                        required={field.required}
-                        className={`${inputCls} ${field.type === "email" || field.type === "tel" ? "text-start" : ""}`}
-                      />
-                    )}
-
-                    {field.helpText && (
-                      <p className="text-[10px] text-[var(--color-text-muted)] font-subtitle">{field.helpText}</p>
-                    )}
+              ) : mode === "view" ? (
+                fields.length > 0 ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {fields.map((f) => {
+                      const val = formData[f.name];
+                      return (
+                        <div
+                          key={f.name}
+                          className="p-3 rounded-xl space-y-1 bg-[var(--color-surface-elevated)] border border-[var(--color-border-subtle)]"
+                        >
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--color-text-muted)] font-subtitle">
+                            {f.label}
+                          </span>
+                          <div className="text-xs font-semibold text-[var(--color-text-primary)] break-words">
+                            {val === undefined || val === null || val === ""
+                              ? "—"
+                              : typeof val === "boolean"
+                                ? val
+                                  ? tr("Yes", "نعم")
+                                  : tr("No", "لا")
+                                : String(val)}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
-                );
-              })
-            )}
-          </div>
+                ) : (
+                  <div className="p-4 rounded-xl text-xs space-y-2 bg-[var(--color-surface-elevated)] border border-[var(--color-border-subtle)]">
+                    {Object.entries(initialData).map(([k, v]) => (
+                      <div key={k} className="flex justify-between gap-3 pb-1.5 border-b border-[var(--color-border-subtle)] last:border-0">
+                        <span className="text-[var(--color-text-muted)] capitalize">{k.replace(/_/g, " ")}</span>
+                        <span className="font-semibold text-[var(--color-text-primary)] text-end break-words">
+                          {typeof v === "object" ? JSON.stringify(v) : String(v)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )
+              ) : (
+                fields.map((field) => {
+                  const value = formData[field.name] ?? "";
+                  const disabled = field.disabled || isBusy;
+                  return (
+                    <div key={field.name} className="space-y-1.5">
+                      {field.type !== "checkbox" && (
+                        <label className="block text-xs font-bold text-[var(--color-text-primary)] font-subtitle">
+                          {field.label}
+                          {field.required && <span className="text-[var(--color-status-red)] ms-1">*</span>}
+                        </label>
+                      )}
+
+                      {field.type === "textarea" ? (
+                        <textarea
+                          rows={3}
+                          value={value}
+                          onChange={(e) => setField(field.name, e.target.value)}
+                          placeholder={field.placeholder}
+                          disabled={disabled}
+                          required={field.required}
+                          className={`${inputCls} resize-none`}
+                        />
+                      ) : field.type === "select" ? (
+                        <select
+                          value={value}
+                          onChange={(e) => setField(field.name, e.target.value)}
+                          disabled={disabled}
+                          required={field.required}
+                          className={inputCls}
+                        >
+                          {field.options?.map((opt) => (
+                            <option key={String(opt.value)} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      ) : field.type === "checkbox" ? (
+                        <label className="flex items-center gap-2 text-xs text-[var(--color-text-secondary)] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(value)}
+                            onChange={(e) => setField(field.name, e.target.checked)}
+                            disabled={disabled}
+                            className="w-4 h-4 rounded accent-[var(--color-primary-light)]"
+                          />
+                          <span>{field.placeholder || field.label}</span>
+                        </label>
+                      ) : (
+                        <input
+                          type={field.type || "text"}
+                          inputMode={field.type === "number" ? "decimal" : undefined}
+                          dir={field.type === "email" || field.type === "tel" ? "ltr" : undefined}
+                          value={value}
+                          onChange={(e) =>
+                            setField(
+                              field.name,
+                              field.type === "number" ? (e.target.value === "" ? "" : Number(e.target.value)) : e.target.value
+                            )
+                          }
+                          placeholder={field.placeholder}
+                          disabled={disabled}
+                          required={field.required}
+                          className={`${inputCls} ${field.type === "email" || field.type === "tel" ? "text-start" : ""}`}
+                        />
+                      )}
+
+                      {field.helpText && (
+                        <p className="text-[10px] text-[var(--color-text-muted)] font-subtitle">{field.helpText}</p>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
           )}
 
           {/* 3. Footer: Static docked to bottom */}
@@ -493,9 +495,8 @@ export const DashboardCrudModal: React.FC<DashboardCrudModalProps> = ({
                 <button
                   type="submit"
                   disabled={isBusy}
-                  className={`${btnPrimary} flex-1 md:flex-none !px-5 !py-2.5 md:!py-2 !text-xs ${
-                    isDelete ? "!bg-none !bg-[var(--color-status-red)]" : ""
-                  }`}
+                  className={`${btnPrimary} flex-1 md:flex-none !px-5 !py-2.5 md:!py-2 !text-xs ${isDelete ? "!bg-none !bg-[var(--color-status-red)]" : ""
+                    }`}
                 >
                   {isBusy ? (
                     <i className="bi bi-arrow-repeat animate-spin" />
@@ -506,8 +507,8 @@ export const DashboardCrudModal: React.FC<DashboardCrudModalProps> = ({
                     {isDelete
                       ? tr("Confirm Delete", "تأكيد الحذف")
                       : mode === "create"
-                      ? tr("Create Record", "إضافة السجل")
-                      : tr("Save Changes", "حفظ التغييرات")}
+                        ? tr("Create Record", "إضافة السجل")
+                        : tr("Save Changes", "حفظ التغييرات")}
                   </span>
                 </button>
               )}

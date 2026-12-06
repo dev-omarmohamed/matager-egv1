@@ -35,10 +35,11 @@ import {
   Plus,
   Minus,
 } from "lucide-react";
-import { APP_ROUTES } from "@/config/routes";
+import { APP_ROUTES, buildCashierUrl } from "@/config/routes";
 import { setupStoreOwnerAccount } from "@/lib/firestore-service";
-import { auth } from "@/lib/firebase";
+import { auth, rtdb } from "@/lib/firebase";
 import { signInWithEmailAndPassword, sendPasswordResetEmail } from "firebase/auth";
+import { ref as rtdbRef, get as rtdbGet } from "firebase/database";
 import { useDashboardLanguage } from "@/lib/i18n";
 import { StatusPill } from "@/components/ui/StatusPill";
 import { STORE_CATEGORIES, StoreCategory, CATEGORY_LABELS } from "@/lib/categories";
@@ -765,6 +766,34 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           uid = userCred.user.uid;
           sId = `store_${uid}`;
           storeNameFound = userCred.user.displayName || "";
+
+          // Check client/<uid> to see if this account is a Store Cashier / Team member
+          try {
+            const clientSnap = await rtdbGet(rtdbRef(rtdb, `client/${uid}`));
+            if (clientSnap.exists()) {
+              const clientData = clientSnap.val();
+              const clientRole = String(clientData?.role || clientData?.client_type || "").toLowerCase();
+              const assignedStoreUid = String(clientData?.store_uid || clientData?.store_id || "").replace(/^store_/, "").trim();
+              if (clientRole === "cashier" && assignedStoreUid) {
+                const cashierStoreId = `store_${assignedStoreUid}`;
+                if (typeof window !== "undefined") {
+                  localStorage.setItem("matager_active_user_id", uid);
+                  localStorage.setItem("matager_user_role", "cashier");
+                  localStorage.setItem("matager_cashier_store_id", assignedStoreUid);
+                  if (clientData.team_member_id) {
+                    localStorage.setItem("matager_cashier_member_id", clientData.team_member_id);
+                  }
+                  localStorage.setItem("matager_current_store_id", cashierStoreId);
+                  localStorage.setItem("matager_active_store_id", cashierStoreId);
+                  window.location.href = buildCashierUrl(cashierStoreId);
+                }
+                handleClose();
+                return;
+              }
+            }
+          } catch {
+            // Proceed cleanly with owner sign-in flow if client node check is unavailable
+          }
         } catch (authErr: any) {
           if (
             authErr?.code === "auth/invalid-credential" ||

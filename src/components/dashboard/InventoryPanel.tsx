@@ -3,9 +3,9 @@
 import React, { useState } from "react";
 import { StatusPill } from "@/components/ui/StatusPill";
 import { useStoreOwnerData } from "@/lib/useStoreOwnerData";
+import { resolveRealStoreOwnerUid } from "@/lib/storeowner-service";
 import { useDashboardModal } from "@/components/dashboard/DashboardModalContext";
 import { useDash } from "@/lib/useDash";
-import type { CrudFieldConfig } from "./DashboardCrudModal";
 import { Panel } from "./ui/Panel";
 import { EmptyState } from "./ui/EmptyState";
 import { SearchInput } from "./ui/SearchInput";
@@ -16,9 +16,12 @@ import { ProductWizardModal } from "./ProductWizardModal";
 type StockFilter = "all" | "low" | "out";
 const CAPACITY = 500;
 
-export const InventoryPanel: React.FC<{ externalFilter?: string }> = ({ externalFilter = "" }) => {
+export const InventoryPanel: React.FC<{
+  externalFilter?: string;
+  storeOwnerUid?: string;
+}> = ({ externalFilter = "", storeOwnerUid }) => {
   const { t, tr } = useDash();
-  const { products, addProduct, editProduct, removeProduct, uid } = useStoreOwnerData();
+  const { products, removeProduct, uid, storeConfig } = useStoreOwnerData(storeOwnerUid);
   const { openCrudModal, closeCrudModal } = useDashboardModal();
 
   const [search, setSearch] = useState("");
@@ -36,27 +39,9 @@ export const InventoryPanel: React.FC<{ externalFilter?: string }> = ({ external
     return hit && stock;
   });
 
-  const productFields = (placeholders: boolean): CrudFieldConfig[] => [
-    { name: "name", label: tr("Product Name", "اسم المنتج"), required: true, placeholder: placeholders ? "e.g. Classic Cotton Hoodie" : undefined },
-    { name: "sku", label: tr("SKU", "رمز المنتج (SKU)"), placeholder: placeholders ? "e.g. SKU-HD-001" : undefined },
-    {
-      name: "category",
-      label: tr("Category", "التصنيف"),
-      type: "select",
-      defaultValue: "Apparel",
-      options: [
-        { label: tr("Apparel", "ملابس وأزياء"), value: "Apparel" },
-        { label: tr("Footwear", "أحذية"), value: "Footwear" },
-        { label: tr("Electronics", "إلكترونيات"), value: "Electronics" },
-        { label: tr("Food & Beverage", "مأكولات ومشروبات"), value: "Food & Beverage" },
-        { label: tr("Jewelry & Accessories", "إكسسوارات ومجوهرات"), value: "Jewelry & Accessories" },
-        { label: tr("General", "أخرى"), value: "General" },
-      ],
-    },
-    { name: "price", label: tr("Price (EGP)", "السعر (ج.م)"), type: "number", required: true, placeholder: placeholders ? "450" : undefined },
-    { name: "stockQty", label: tr("Stock Quantity", "الكمية المتاحة في المخزن"), type: "number", required: true, placeholder: placeholders ? "25" : undefined },
-    { name: "image", label: tr("Image URL (optional)", "رابط صورة المنتج (اختياري)"), placeholder: "https://..." },
-  ];
+  const resolvedOwnerUid =
+    resolveRealStoreOwnerUid(storeOwnerUid || uid, "A3ireYsqqIMJ5ORmeRxuWeg1EqM2") ||
+    "A3ireYsqqIMJ5ORmeRxuWeg1EqM2";
 
   const openAdd = () =>
     openCrudModal({
@@ -64,17 +49,17 @@ export const InventoryPanel: React.FC<{ externalFilter?: string }> = ({ external
       entity: "product",
       title: tr("Add New Product", "إضافة منتج جديد"),
       description: tr(
-        "Complete the 3-step wizard to configure your product, variants, and channels.",
-        "أكمل المعالج المكون من 3 خطوات لتكوين منتجك ومتغيراته وقنوات البيع."
+        "Complete the 4-step wizard to configure your product, media, variants, and bundles.",
+        "أكمل المعالج المكون من 4 خطوات لتكوين منتجك والوسائط والمتغيرات والباقات."
       ),
       hideFooter: true,
       children: (
         <ProductWizardModal
-          targetUid={uid || "A3ireYsqqIMJ5ORmeRxuWeg1EqM2"}
+          storeOwnerUid={resolvedOwnerUid}
+          targetUid={resolvedOwnerUid}
+          sellingRoute={storeConfig?.category}
           onClose={closeCrudModal}
-          onSaved={async (newProd) => {
-            await addProduct(newProd);
-          }}
+          onSaved={() => {}}
         />
       ),
     });
@@ -84,18 +69,21 @@ export const InventoryPanel: React.FC<{ externalFilter?: string }> = ({ external
       mode: "edit",
       entity: "product",
       title: tr(`Edit Product: ${p.name}`, `تعديل منتج: ${p.name}`),
-      initialData: { name: p.name, sku: p.sku, category: p.category, price: p.price, stockQty: p.stockQty, image: p.image },
-      fields: productFields(false),
-      onSubmit: async (d) => {
-        await editProduct(p.id, {
-          name: d.name,
-          sku: d.sku,
-          category: d.category,
-          price: Number(d.price) || p.price,
-          stockQty: Number(d.stockQty) || p.stockQty,
-          image: d.image,
-        });
-      },
+      description: tr(
+        "Update product basics, media gallery, variants, and publishing bundles.",
+        "تحديث أساسيات المنتج ومعرض الوسائط والمتغيرات وباقات النشر."
+      ),
+      hideFooter: true,
+      children: (
+        <ProductWizardModal
+          initialData={p}
+          storeOwnerUid={resolvedOwnerUid}
+          targetUid={resolvedOwnerUid}
+          sellingRoute={storeConfig?.category}
+          onClose={closeCrudModal}
+          onSaved={() => {}}
+        />
+      ),
     });
 
   const openDelete = (p: any) =>

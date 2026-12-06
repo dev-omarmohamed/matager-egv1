@@ -22,12 +22,23 @@
       ".read": "auth != null && (auth.uid === $uid || root.child('users/' + auth.uid + '/role').val() === 'admin')",
       ".write": "auth != null && (auth.uid === $uid || root.child('users/' + auth.uid + '/role').val() === 'admin')"
     },
+    "client": {
+      ".read": true,
+      "$clientId": {
+        ".read": true,
+        ".write": "auth != null"
+      }
+    },
     "clients": {
       ".read": true,
       "$clientId": {
         ".read": true,
         ".write": "auth != null"
       }
+    },
+    "shopper": {
+      ".read": true,
+      ".write": "auth != null"
     },
     "customers": {
       "$storeId": {

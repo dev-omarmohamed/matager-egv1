@@ -52,7 +52,7 @@
       if (this.syncChannel) {
         try {
           this.syncChannel.postMessage({ type: "CART_UPDATED", timestamp: Date.now() });
-        } catch (_) {}
+        } catch (_) { }
       }
     }
 
@@ -238,7 +238,7 @@
       const stored = localStorage.getItem("matager-lang");
       if (stored === "ar" || stored === "en") return stored;
       if (document.documentElement.lang === "ar" || document.documentElement.dir === "rtl") return "ar";
-    } catch (_) {}
+    } catch (_) { }
     return "en";
   }
 
@@ -251,7 +251,7 @@
       if (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) {
         return "light";
       }
-    } catch (_) {}
+    } catch (_) { }
     return "dark";
   }
 
@@ -701,7 +701,7 @@ body.is-gallery-active .sticky-cta {
   transition: all 0.25s ease;
 }
 .sticky-cta-primary:hover {
-  transform: translateY(-1px);
+  
   filter: brightness(1.1);
 }
 .sticky-cta-primary:active {
@@ -855,8 +855,8 @@ html[dir="rtl"] .cart-total-row {
           </div>
           <div class="cart-store-items">
             ${items
-              .map(
-                (item) => `
+          .map(
+            (item) => `
               <div class="cart-item-row">
                 <div class="cart-item-main">
                   <img src="${item.image}" alt="${item.title}" class="cart-item-thumb" />
@@ -879,8 +879,8 @@ html[dir="rtl"] .cart-total-row {
                 </div>
               </div>
             `
-              )
-              .join("")}
+          )
+          .join("")}
           </div>
         </div>
       `;
@@ -964,7 +964,7 @@ html[dir="rtl"] .cart-total-row {
     let orders = [];
     try {
       orders = JSON.parse(localStorage.getItem("matager_local_orders") || "[]");
-    } catch (_) {}
+    } catch (_) { }
 
     if (orders.length === 0) {
       return `
@@ -986,9 +986,9 @@ html[dir="rtl"] .cart-total-row {
           <span class="text-[10px] text-emerald-400 font-bold">${orders.length} Synced</span>
         </div>
         ${orders
-          .slice(0, 10)
-          .map(
-            (ord) => `
+        .slice(0, 10)
+        .map(
+          (ord) => `
           <div class="p-3 rounded-xl bg-white/[0.04] border border-white/10 flex flex-col gap-1 text-xs">
             <div class="flex items-center justify-between">
               <span class="font-bold text-blue-400">${ord.id}</span>
@@ -1002,8 +1002,8 @@ html[dir="rtl"] .cart-total-row {
             </div>
           </div>
         `
-          )
-          .join("")}
+        )
+        .join("")}
       </div>
     `;
   }
@@ -1086,7 +1086,7 @@ html[dir="rtl"] .cart-total-row {
       try {
         window.dispatchEvent(new CustomEvent("matager:new_order", { detail: unifiedOrder }));
         window.dispatchEvent(new CustomEvent("matager:storefront_order", { detail: unifiedOrder }));
-      } catch (_) {}
+      } catch (_) { }
 
       // 4. Broadcast to other open browser tabs (POS cashier, admin dashboard)
       if (Cart.syncChannel) {
@@ -1096,7 +1096,7 @@ html[dir="rtl"] .cart-total-row {
             order: unifiedOrder,
             timestamp: Date.now(),
           });
-        } catch (_) {}
+        } catch (_) { }
       }
 
       // 5. Connect to MatagerFirebase if present
@@ -1273,7 +1273,7 @@ html[dir="rtl"] .cart-total-row {
       }
       try {
         localStorage.setItem("matager-theme", theme);
-      } catch (_) {}
+      } catch (_) { }
 
       const icon = document.getElementById("matagerThemeIcon");
       if (icon) {
@@ -1295,7 +1295,7 @@ html[dir="rtl"] .cart-total-row {
       document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
       try {
         localStorage.setItem("matager-lang", lang);
-      } catch (_) {}
+      } catch (_) { }
 
       const label = document.getElementById("matagerLangLabel");
       if (label) {
@@ -1310,7 +1310,7 @@ html[dir="rtl"] .cart-total-row {
         if (window.MatagerI18n && typeof window.MatagerI18n.applyLanguage === "function") {
           window.MatagerI18n.applyLanguage(lang);
         }
-      } catch (_) {}
+      } catch (_) { }
     },
 
     toggleLanguage: function () {

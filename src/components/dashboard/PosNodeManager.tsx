@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { APP_ROUTES } from "@/config/routes";
+import { buildCashierUrl } from "@/config/routes";
 import { useStoreOwnerData } from "@/lib/useStoreOwnerData";
 import { useDashboardModal } from "@/components/dashboard/DashboardModalContext";
 import { useDash } from "@/lib/useDash";
@@ -16,7 +16,7 @@ const MAX_POS_NODES = 6;
 
 export const PosNodeManager: React.FC = () => {
   const { tr } = useDash();
-  const { posNodes, totalPosRevenue, totalPosOrders, totalRevenue, addPosNode, removePosNode } = useStoreOwnerData();
+  const { posNodes, totalPosRevenue, totalPosOrders, totalRevenue, addPosNode, removePosNode, uid } = useStoreOwnerData();
   const { openCrudModal } = useDashboardModal();
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
 
@@ -76,7 +76,7 @@ export const PosNodeManager: React.FC = () => {
       toggleLabel={tr("Details", "التفاصيل")}
       actions={
         <>
-          <Link href={APP_ROUTES.cashier} target="_blank" className={btnGhost} aria-label={tr("Open POS Terminal", "فتح شاشة الكاشير")}>
+          <Link href={buildCashierUrl(uid ? `store_${uid.replace(/^store_/, "")}` : undefined)} target="_blank" className={btnGhost} aria-label={tr("Open POS Terminal", "فتح شاشة الكاشير")}>
             <i className="bi bi-box-arrow-up-right" aria-hidden="true" />
             <span className="hidden md:inline">{tr("Open POS", "فتح الكاشير")}</span>
           </Link>

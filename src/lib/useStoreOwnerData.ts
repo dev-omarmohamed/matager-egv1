@@ -9,9 +9,11 @@ import {
   onChildChanged,
   onChildRemoved,
 } from "firebase/database";
-import { rtdb } from "./firebase";
+import { onAuthStateChanged } from "firebase/auth";
+import { rtdb, auth } from "./firebase";
 import {
   getActiveStoreOwnerUid,
+  isPlaceholderStoreUid,
   StoreOwnerState,
   LiveOrder,
   LiveProduct,
@@ -65,22 +67,68 @@ export function useStoreOwnerData(customUid?: string) {
     totalPosOrders: 0,
   });
 
-  // Resolve UID from client storage on mount
+  // Sync customUid when URL/prop changes
   useEffect(() => {
-    if (!customUid && typeof window !== "undefined") {
-      const resolved = getActiveStoreOwnerUid();
-      setUid(resolved);
+    if (customUid) {
+      setUid(customUid.replace(/^store_/, "").trim());
     }
+  }, [customUid]);
+
+  // Resolve UID from URL / Firebase Auth (reactively) / localStorage on mount
+  useEffect(() => {
+    if (customUid || typeof window === "undefined") return;
+
+    const resolveNow = () => {
+      const resolved = getActiveStoreOwnerUid();
+      setUid((prev) => (prev === resolved ? prev : resolved));
+    };
+
+    resolveNow();
+
+    const unsubAuth = onAuthStateChanged(auth, (firebaseUser) => {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const urlExplicit =
+          params.get("storeId") ||
+          params.get("store") ||
+          params.get("uid") ||
+          params.get("userId");
+        if (urlExplicit && !isPlaceholderStoreUid(urlExplicit)) {
+          return;
+        }
+      } catch (_) { }
+
+      if (firebaseUser && !firebaseUser.isAnonymous && firebaseUser.uid) {
+        const cleanAuthUid = firebaseUser.uid;
+        const storeId = `store_${cleanAuthUid}`;
+        try {
+          localStorage.setItem("matager_active_user_id", cleanAuthUid);
+          localStorage.setItem("matager_current_store_id", storeId);
+          localStorage.setItem("matager_active_store_id", storeId);
+        } catch (_) { }
+        setUid((prev) => (prev === cleanAuthUid ? prev : cleanAuthUid));
+      } else {
+        resolveNow();
+      }
+    });
+
+    return () => unsubAuth();
   }, [customUid]);
 
   // Set up real-time RTDB listeners for storeowner data
   useEffect(() => {
     if (!uid) return;
 
-    setState((prev) => ({ ...prev, loading: true, error: null }));
+    const cleanUid = uid.replace(/^store_/, "").trim();
+    const storeIdFull = uid.startsWith("store_") ? uid : `store_${cleanUid}`;
 
-    const cleanUid = uid.replace(/^store_/, "");
-    const storeIdFull = uid.startsWith("store_") ? uid : `store_${uid}`;
+    setState((prev) => ({
+      ...prev,
+      uid: cleanUid,
+      storeId: storeIdFull,
+      loading: true,
+      error: null,
+    }));
 
     // Reference primary nodes: stores/<cleanUid>, stores/<storeIdFull>, store/<cleanUid>, storeowner/<cleanUid>, client/<cleanUid>
     const storeRef = rtdbRef(rtdb, `stores/${cleanUid}`);
@@ -111,36 +159,61 @@ export function useStoreOwnerData(customUid?: string) {
             variant: (val.status === "Delivered" || val.status === "Completed"
               ? "success"
               : val.status === "Cancelled"
-              ? "danger"
-              : "pending") as any,
+                ? "danger"
+                : "pending") as any,
             total: val.total || `EGP ${amt.toLocaleString()}`,
             amount: amt,
             items: Array.isArray(val.items)
               ? val.items
               : val.items && typeof val.items === "object"
-              ? Object.values(val.items)
-              : [{ name: "Order Item", qty: 1, price: amt }],
+                ? Object.values(val.items)
+                : [{ name: "Order Item", qty: 1, price: amt }],
             created_at: val.created_at || new Date().toISOString(),
           };
         });
 
-      // 2. Parse products
+      // 2. Parse products (skip metadata/category index maps and incomplete draft entries)
       const rawProducts = activeData.products || {};
+      const ignoredProductKeys = new Set([
+        "_initialized",
+        "total",
+        "max-products",
+        "category",
+        "categories",
+      ]);
+      const categoryIndexMap =
+        rawProducts.category && typeof rawProducts.category === "object"
+          ? rawProducts.category
+          : {};
       const parsedProducts: LiveProduct[] = Object.entries(rawProducts)
-        .filter(([k]) => k !== "_initialized" && k !== "total")
+        .filter(
+          ([k, val]: [string, any]) =>
+            !ignoredProductKeys.has(k) &&
+            val &&
+            typeof val === "object" &&
+            !val.isDraft
+        )
         .map(([key, val]: [string, any]) => {
           const qty = Number(val.stockQty) || 0;
+          const firstImg = Array.isArray(val.images) ? val.images[0] : "";
+          const resolvedCategory =
+            val.category ||
+            categoryIndexMap[key] ||
+            val.baseCategory ||
+            val.subCategory ||
+            "General";
           return {
+            ...val,
             id: val.id || key,
             name: val.name || "Product",
             sku: val.sku || `SKU-${key.slice(-4)}`,
-            category: val.category || "General",
+            category: resolvedCategory,
             price: val.price !== undefined ? val.price : 0,
             currency: val.currency || "EGP",
             stockQty: qty,
             stockText: val.stockText || `${qty} in Stock`,
             statusVariant: (qty > 5 ? "success" : qty > 0 ? "pending" : "danger") as any,
-            image: val.image || "",
+            image: val.image || firstImg || "",
             created_at: val.created_at || "",
           };
         });
@@ -187,15 +260,33 @@ export function useStoreOwnerData(customUid?: string) {
       // 5. Parse team
       const rawTeam = activeData.team || {};
       const parsedTeam: LiveTeamMember[] = Object.entries(rawTeam)
-        .filter(([k]) => k !== "_initialized")
+        .filter(([k, val]: [string, any]) => k !== "_initialized" && val && typeof val === "object")
         .map(([key, val]: [string, any]) => ({
           id: val.id || key,
+          employeeId: val.employeeId || val.employee_id || val.id || key,
+          authUid: val.authUid || val.uid || "",
+          uid: val.uid || val.authUid || "",
+          storeId: val.storeId || val.store_id || `store_${cleanUid}`,
+          storeUid: val.storeUid || val.store_uid || cleanUid,
           name: val.name || "Staff Member",
           email: val.email || "staff@matager.com",
-          initials: val.initials || "SM",
+          initials:
+            val.initials ||
+            String(val.name || "SM")
+              .split(" ")
+              .map((w: string) => w[0])
+              .join("")
+              .slice(0, 2)
+              .toUpperCase(),
           role: val.role || "Manager",
-          avatarClass: val.avatarClass || "bg-blue-100 text-blue-700 dark:bg-blue-500/15",
-          permissions: val.permissions || ["Orders"],
+          permissions: Array.isArray(val.permissions) ? val.permissions : ["Orders"],
+          pin: val.pin ? String(val.pin) : "",
+          posNodeScope: val.posNodeScope === "dedicated" ? "dedicated" : "all",
+          posNodeId: val.posNodeId || "ALL",
+          shiftStart: val.shiftStart || "09:00",
+          shiftEnd: val.shiftEnd || "17:00",
+          status: val.status || "Active",
+          created_at: val.created_at || "",
         }));
 
       // 6. Metrics Normalization (strictly 0 if empty)

@@ -297,8 +297,6 @@ export const dashboardTranslations = {
       subtitle: "Sync store events with advertising platforms.",
       showDetails: "Show Details",
       pixelHealth: "Pixel Health",
-      live: "Live",
-      healthDesc: "Signals are sending correctly from 3 active sources.",
       metaTitle: "Meta Pixel",
       metaDesc: "Track Facebook & Instagram ads",
       tiktokTitle: "TikTok Pixel",
@@ -917,8 +915,8 @@ export function useDashboardLanguage(): DashboardLanguageContextType {
     return {
       locale: "en",
       dir: "ltr",
-      setLocale: () => {},
-      toggleLocale: () => {},
+      setLocale: () => { },
+      toggleLocale: () => { },
       t: dashboardTranslations.en,
     };
   }

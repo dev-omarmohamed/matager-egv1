@@ -2,6 +2,10 @@
 
 import React, { useState, useEffect, useCallback, useMemo, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { onAuthStateChanged } from "firebase/auth";
+import { ref as rtdbRef, get as rtdbGet } from "firebase/database";
+import { auth, rtdb } from "@/lib/firebase";
+import { buildCashierUrl } from "@/config/routes";
 import { DashboardLanguageProvider } from "@/lib/i18n";
 import { useDash } from "@/lib/useDash";
 import { useStoreOwnerData } from "@/lib/useStoreOwnerData";
@@ -97,11 +101,54 @@ function DashboardContent() {
     return undefined;
   }, [urlStoreId, urlUid]);
 
-  const { orders } = useStoreOwnerData(cleanUid);
+  const [authResolvedUid, setAuthResolvedUid] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (firebaseUser) => {
+      if (firebaseUser && !firebaseUser.isAnonymous && firebaseUser.uid) {
+        try {
+          const clientSnap = await rtdbGet(rtdbRef(rtdb, `client/${firebaseUser.uid}`));
+          if (clientSnap.exists()) {
+            const clientData = clientSnap.val();
+            const clientRole = String(clientData?.role || clientData?.client_type || "").toLowerCase();
+            const assignedStoreUid = String(clientData?.store_uid || clientData?.store_id || "").replace(/^store_/, "").trim();
+            if (clientRole === "cashier" && assignedStoreUid) {
+              const targetStoreId = `store_${assignedStoreUid}`;
+              if (typeof window !== "undefined") {
+                localStorage.setItem("matager_user_role", "cashier");
+                localStorage.setItem("matager_cashier_store_id", assignedStoreUid);
+                localStorage.setItem("matager_current_store_id", targetStoreId);
+                localStorage.setItem("matager_active_store_id", targetStoreId);
+              }
+              router.push(buildCashierUrl(targetStoreId));
+              return;
+            }
+          }
+        } catch {
+          // Ignore client check errors and proceed with owner dashboard resolution
+        }
+
+        setAuthResolvedUid(firebaseUser.uid);
+        if (!urlStoreId && !cleanUid && typeof window !== "undefined") {
+          const storeId = `store_${firebaseUser.uid}`;
+          localStorage.setItem("matager_active_user_id", firebaseUser.uid);
+          localStorage.setItem("matager_current_store_id", storeId);
+          localStorage.setItem("matager_active_store_id", storeId);
+          localStorage.setItem("matager_user_role", "merchant");
+        }
+      } else {
+        setAuthResolvedUid("");
+      }
+    });
+    return () => unsub();
+  }, [urlStoreId, cleanUid, router]);
+
+  const effectiveDashboardUid = cleanUid || (authResolvedUid ? authResolvedUid : undefined);
+  const { orders } = useStoreOwnerData(effectiveDashboardUid);
   const [globalSearch, setGlobalSearch] = useState("");
   const [section, setSection] = useState<SectionId>("overview");
 
-  /* Auth / role routing (unchanged behaviour) */
+  /* Auth / role routing */
   useEffect(() => {
     if (typeof window === "undefined") return;
     if (urlStoreId || cleanUid) {
@@ -123,11 +170,15 @@ function DashboardContent() {
       return;
     }
     if (storedRole === "cashier") {
-      router.push("/cashier");
+      const cashierTarget = localStorage.getItem("matager_cashier_store_id") || currentStoreId;
+      router.push(cashierTarget ? buildCashierUrl(cashierTarget) : "/cashier");
       return;
     }
-    if (!activeUid && !storedRole && !currentStoreId) router.push("/?auth=signin");
-  }, [router, urlStoreId, cleanUid]);
+    if (authResolvedUid === undefined) return;
+    if (!activeUid && !storedRole && !currentStoreId && !authResolvedUid) {
+      router.push("/?auth=signin");
+    }
+  }, [router, urlStoreId, cleanUid, authResolvedUid]);
 
   /* Section <-> URL hash, so links like /dashboard#orders (and the nav's quick links) work. */
   useEffect(() => {
@@ -167,7 +218,10 @@ function DashboardContent() {
 
           {section === "catalog" && (
             <>
-              <InventoryPanel externalFilter={globalSearch} />
+              <InventoryPanel
+                externalFilter={globalSearch}
+                storeOwnerUid={effectiveDashboardUid}
+              />
               <Discounts />
               <WholesalerPanel />
             </>

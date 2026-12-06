@@ -407,7 +407,17 @@ function StorefrontContent() {
       if (!snapVal) return;
       const rawProducts = snapVal.products || {};
       const liveProducts: StoreProduct[] = Object.entries(rawProducts)
-        .filter(([k]) => k !== "_initialized" && k !== "total")
+        .filter(
+          ([k, p]: [string, any]) =>
+            k !== "_initialized" &&
+            k !== "total" &&
+            k !== "max-products" &&
+            k !== "category" &&
+            k !== "categories" &&
+            p &&
+            typeof p === "object" &&
+            !p.isDraft
+        )
         .map(([k, p]: [string, any]) => ({
           id: p.id || k,
           title: p.name || p.title || "Product Item",

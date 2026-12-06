@@ -29,7 +29,7 @@ export const Collapsible: React.FC<CollapsibleProps> = ({
 }) => {
   return (
     <div
-      className={`glass-panel rounded-[20px] bg-[var(--color-glass-card-bg)] border border-[var(--color-glass-card-border)] shadow-[var(--shadow-glass-card)] overflow-hidden transition-all duration-200 hover:-translate-y-[1px] ${className}`}
+      className={`glass-panel rounded-[20px] bg-[var(--color-glass-card-bg)] border border-[var(--color-glass-card-border)] shadow-[var(--shadow-glass-card)] overflow-hidden transition-all duration-200 ${className}`}
     >
       {/* Pure-CSS Checkbox Tracker */}
       <input
